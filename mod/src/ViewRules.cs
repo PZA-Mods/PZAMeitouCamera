@@ -19,7 +19,7 @@ public static class ZoomStops
     public static double ClampD(double v) => double.IsNaN(v) ? MinD : Math.Clamp(v, MinD, MaxD);
 
     /// <summary>The cameras that have stops (all but Off and Cinematic, as the plugin).</summary>
-    public static bool Has(Cam c) => c is not (Cam.Off or Cam.Cinematic);
+    public static bool Has(Cam c) => c is not (Cam.Off or Cam.Cinematic or Cam.BirdsEye);   // 0.7.0: Bird's Eye sets its own distance
 
     /// <summary>The researched near / mid / far shares per camera (the plugin's ZsShares).</summary>
     public static double[] Shares(Cam c) => c switch

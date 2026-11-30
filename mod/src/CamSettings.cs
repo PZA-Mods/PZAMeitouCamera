@@ -261,6 +261,9 @@ public sealed class CamSettings
     [Setting("Called-shot shots", Hint = "A called-shot mod may frame the attacker and the target while you pick, and cut to cinematic angles while the strikes play out (CameraApi). Off: it can't.", VisibleWhen = nameof(CalledShotModHere))]
     public bool Shots { get; set; } = true;
 
+    [Setting("Bird's Eye: hold while walking", Hint = "On: while the character the camera follows walks, the bird stops circling and holds its place beside them, so the view and the W A S D directions keep still. Off: it keeps circling while you move.")]
+    public bool BirdWalkHold { get; set; }
+
     [Setting("Kill cam shots", Hint = "When PZA's SlowMo's kill cam slows time for a kill, knockout or severed limb, your camera glides onto the target from your own zoom and eases in a little, then comes back.", VisibleWhen = nameof(SlowMoHere))]
     public bool KillCamShots { get; set; }
 

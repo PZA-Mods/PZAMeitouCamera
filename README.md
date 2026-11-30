@@ -1,6 +1,6 @@
-# PZA's Director's Kit for Meitou (beta 0.6.3)
+# PZA's Director's Kit for Meitou (beta 0.7.3)
 
-**PZA's Director's Kit** (formerly PZA's Camera): thirteen ready-made camera looks for Meitou, one click each: Diorama, Isometric, Top-down, Side view, Hip level, Turntable, Chase, Cinematic
+**PZA's Director's Kit** (formerly PZA's Camera): fourteen ready-made camera looks for Meitou, one click each: Diorama, Isometric, Top-down, Side view, Hip level, Turntable, Chase, Bird's Eye, Cinematic
 and more, with Off-centre, Dutch angle, a 0.5x lens and Fisheye on top. Click the active camera again and you are back to Meitou's own. A port of
 PZA's Camera for RE_Kenshi.
 
@@ -19,7 +19,7 @@ Plain K (Put down) and J (Rescue) stay Meitou's. Nothing fires while you type in
 ## The window
 Starts as a tiny **Camera: Off** button (top right): click = camera off / back to the last one, **+** or a double click = the window, drag
 it, mouse wheel for its opacity. Tabs:
-- **CAMERAS**: Off, Free, Diorama, Diorama Low, Isometric, Pixel Isometric, Top-down, Side view, Profile, Hip level, Turntable, Chase,
+- **CAMERAS**: Off, Free, Diorama, Diorama Low, Isometric, Pixel Isometric, Top-down, Side view, Profile, Hip level, Turntable, Chase, Bird's Eye,
   Cinematic; Off-centre, Dutch angle, 0.5x lens, **Fisheye**; **Tilt-Shift** Off / Miniature / HD-2D / Diorama (Fisheye and Tilt-Shift
   need PZA's Post-FX for Meitou).
 - **VIEW**: zoom stops (near / mid / far), Keep in view, the 45-degree settle of Diorama and Isometric, the Diorama look, Fisheye, the
@@ -34,6 +34,8 @@ it, mouse wheel for its opacity. Tabs:
   subject and the rest goes soft, with Meitou's own depth of field. The tab shows only what your mods can use: none of it without
   PZA's SlowMo or a called-shot mod.
 - **HELP**.
+**Bird's Eye** (0.7.0): an invisible bird flies round the character the camera follows, low over the land, always looking at them, using the original game's bird steering scaled to the scene. The mouse wheel sets how far and high it flies. It keeps circling while you walk; "Bird's Eye: hold while walking" (Settings > Mods) makes it hold its place beside a walking character instead.
+
 While the game is paused, Cinematic and Turntable hold still and a shot holds its angle (0.5.0).
 **Photo Mode** (0.6.0): press P during a shot and Meitou's Photo Mode opens from that very view; leaving Photo Mode gives you your own
 lens back (before, it could leave you with a camera's lens, such as Isometric's).
@@ -47,7 +49,7 @@ parts are greyed out or leave time alone.
 ## Install
 - **Workshop:** subscribe to PZA's Director's Kit, then tick **PZADirectorsKit** in Meitou's mod list. The Workshop item also carries the
   RE_Kenshi version for the original game; each game loads only its own file.
-- **By hand (GitHub):** unpack `PZACamera.Meitou-0.6.3-beta.zip` into Kenshi's folder (`Kenshi\mods\PZADirectorsKit\`), then tick
+- **By hand (GitHub):** unpack `PZACamera.Meitou-0.7.3-beta.zip` into Kenshi's folder (`Kenshi\mods\PZADirectorsKit\`), then tick
   **PZADirectorsKit** in Meitou's mod list. Coming from 0.3.x: remove the old copy first (the files
   `PZACamera.Meitou.dll` and `meitou.json` in `mods\PZACamera\`) so the camera is not loaded twice.
 - No items or world data; load order doesn't matter. Safe to remove at any time.

@@ -295,7 +295,7 @@ public static class CamWindow
         names.Add("ResetAll");
         b.Text["ResetAll"] = Strings.T("btn.resetall");
         PzaWindow.Enable(b, [.. names]);
-        Window.Paragraphs(b, "lstHelp", string.Join("\n\n", Enumerable.Range(1, 14).Select(i => Strings.T("help." + i))));
+        Window.Paragraphs(b, "lstHelp", string.Join("\n\n", Enumerable.Range(1, 15).Select(i => Strings.T("help." + i))));
     }
 
     static void OnEvent(MyGuiEvent e)

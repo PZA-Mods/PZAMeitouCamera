@@ -138,6 +138,8 @@ public static class Driver
         }
         Array.Fill(s_zsIdx, -1);
         if (c == Cam.SideView) LineUpSide();
+        s_bird.Ready = false;   // 0.7.0: a new bird starts from the camera as it is
+        BirdYaw = float.NaN;
         if (s_lookOn && c != Cam.Diorama) EndLook("another camera picked");
         Counters.Add("pick." + c);
         if (c != Cam.Off && Access.WasdViewOn()) Access.AskWasdNormalView(from);
@@ -374,7 +376,10 @@ public static class Driver
             s_kv = KeepView.State.Home;
             (s_kvShownExtra, s_kvShownZoom) = (0, 1);
             Publish(cam, cam.Target, Current == Cam.Off ? "Off" : "stood down");
+            s_bird.Ready = false;   // 0.7.0: after a stand-down Bird's Eye starts again from the camera as it is
+            BirdYaw = float.NaN;
         }
+        else if (Effective == Cam.BirdsEye) DrawBird(cam, session, dt);
         else
         {
             if (Current == Cam.Cinematic) Cinematic(dt);
@@ -393,7 +398,7 @@ public static class Driver
     {
         if (paused == Paused) return;
         Paused = paused;
-        if (Effective == Cam.Turntable || Current == Cam.Cinematic || Shots.Active)
+        if (Effective is Cam.Turntable or Cam.BirdsEye || Current == Cam.Cinematic || Shots.Active)
         {
             Counters.Add(paused ? "pause.hold" : "pause.resume");
             Log.Line(paused ? "game paused: Cinematic, Turntable and the shots' timers hold" : "game resumed: Cinematic, Turntable and the shots' timers go on");
@@ -600,6 +605,93 @@ public static class Driver
         CameraFocus.Frame++;
     }
 
+    #region Bird's Eye (0.7.0)
+
+    /// <summary>The camera bird (BirdCore) and its own random numbers (only Bird's Eye draws from them).</summary>
+    static BirdState s_bird;
+    static readonly Random s_birdRng = new();
+
+    /// <summary>0.7.1: the zoom share the bird flies at (eased toward the game's zoom; NaN = not yet), and the yaw it drew last (NaN = Bird's
+    /// Eye is not drawing). The strategy rig is turned to that yaw (YawTurn), so camera-relative walking (Meitou's keys, PZA's WASD &
+    /// Controller Support, which steers by the rig's yaw) goes the way the picture looks.</summary>
+    static double s_birdShare = double.NaN;
+    public static float BirdYaw = float.NaN;
+
+    /// <summary>Bird's Eye, each frame: the bird flies round the character the camera follows (the original's bird steering, scaled to the
+    /// scene, BirdCore), the look stays on that character; while the game is paused the bird holds still. The ground hiding the character
+    /// makes it climb and come in (Keep in view's own line test).</summary>
+    static void DrawBird(WorldCamera cam, WorldSession session, float dt)
+    {
+        if (float.IsNaN(s_ourFov) || cam.FieldOfView != s_ourFov) s_gameFov = cam.FieldOfView;
+        var chars = session.CurrentSnapshot.Characters;
+        var me = chars.FirstOrDefault(x => x.Id == s_charId);
+        var subject = me?.Position ?? cam.Target;
+        Vector3? mate = Mate(chars, me);
+
+        var preset = BirdZoom(cam.Distance, dt, subject);   // 0.7.1: read before the bird's distance is written over the rig's zoom
+        if (!s_bird.Ready) { s_bird = BirdCore.Start(cam.Eye, subject, Ground, preset, s_birdRng); Log.Line("bird's eye: the bird takes off from your camera"); }
+        double step = Paused ? 0 : dt;
+        bool blocked = Settings.KeepInView && KeepView.Blocked(s_bird.Look, s_bird.Pos, Ground, new KeepView.Params(MaxExtra: Math.Clamp(Settings.KeepInViewMaxTilt, 5, 60) * CamCore.Deg), out _);
+        if (BirdCore.Step(ref s_bird, step, subject, mate, Ground, blocked, preset, s_birdRng) is { } said) BirdSaid(said);
+        s_bird.Look = BirdCore.LookStep(s_bird.Look, s_bird.Pos, subject, step, preset);
+        if (blocked) Counters.Add("bird.blocked");
+        if (me is null) Counters.Add("bird.no_character");
+
+        var (yaw, pitch, distance) = BirdCore.Pose(s_bird.Pos, s_bird.Look, CamCore.MaxPitchDeg * CamCore.Deg);
+        float fov = CamCore.Fov(Cam.BirdsEye, Settings, BaseFov, Settings.WideLens);
+        cam.Target = s_bird.Look;
+        cam.Yaw = yaw;
+        cam.Pitch = pitch;
+        cam.Distance = distance;
+        cam.FieldOfView = fov;
+        s_ourFov = fov;
+        s_ourRoll = Settings.Dutch ? (float)Math.Clamp(Settings.DutchDeg, -45, 45) * CamCore.Deg : 0;
+        cam.Roll = s_ourRoll;
+        BirdYaw = yaw;
+        Counters.Add("drawn.BirdsEye");
+        Publish(cam, subject, "BirdsEye");
+    }
+
+    /// <summary>0.7.1: the mouse wheel zooms Bird's Eye. The game's zoom (the rig's boom, <paramref name="zoom"/>) sets how wide and high the
+    /// bird flies (BirdCore.ZoomShare: 0.3x to 3x the preset); the share eases over about a quarter second and the bird's circle grows or
+    /// shrinks with it, so a wheel notch never jerks the view. The game keeps the zoom, so it is remembered as Meitou's own.</summary>
+    static BirdPreset BirdZoom(float zoom, float dt, Vector3 subject)
+    {
+        double want = BirdCore.ZoomShare(zoom);
+        double was = s_birdShare;
+        s_birdShare = double.IsNaN(was) ? want : was + (want - was) * Math.Min(1, 4 * Math.Max(0, dt));
+        if (!double.IsNaN(was) && Math.Abs(s_birdShare - was) > 1e-9)
+        {
+            BirdCore.Rescale(ref s_bird, s_birdShare / was, subject, Ground);
+            Counters.Add("bird.zoom");
+        }
+        return BirdCore.Scaled(BirdPreset.Default with { WalkHold = Settings.BirdWalkHold }, s_birdShare);
+    }
+
+    /// <summary>Another of the player's characters near the subject (the nearest within the leash), for the bird's swing past a mate.</summary>
+    static Vector3? Mate(IReadOnlyList<CharacterSnapshot> chars, CharacterSnapshot? me)
+    {
+        if (me is null) return null;
+        Vector3? best = null;
+        float bd = (float)(BirdPreset.Default.LeashMax * BirdPreset.Default.LeashMax);
+        foreach (var c in chars)
+        {
+            if (!c.IsPlayer || c.Id == me.Id) continue;
+            float d = Vector3.DistanceSquared(c.Position, me.Position);
+            if (d < bd) { bd = d; best = c.Position; }
+        }
+        return best;
+    }
+
+    /// <summary>One line and one counter per mode change (a rule that fires logs; changes come seconds apart).</summary>
+    static void BirdSaid(string said)
+    {
+        Counters.Add("bird.mode." + s_bird.Mode);
+        Log.Line($"bird's eye: {said} (radius {s_bird.Radius:0}, {(s_bird.Spin > 0 ? "left" : "right")} turn, height share {s_bird.HeightShare:0.00})");
+    }
+
+    #endregion
+
     static void Cinematic(float dt)
     {
         if (Paused) { Counters.Add("cinematic.paused"); return; }   // the camera playing now holds until the game runs again
@@ -705,6 +797,8 @@ public static class Driver
                 return CamCore.EaseTurn(yaw, CamCore.HipYaw(hy, s.HipAngle), s.HipEase, dt);
             case Cam.Profile when charYaw is { } py && sinceUserTurn >= s.ChasePause:
                 return CamCore.EaseTurn(yaw, CamCore.ProfileYaw(py, yaw, (int)Math.Round(s.ProfileSide)), s.ProfileEase, dt);
+            case Cam.BirdsEye when float.IsFinite(BirdYaw):   // 0.7.1: the rig faces the way the bird looks (walking keys follow the picture)
+                return CamCore.EaseTurn(yaw, BirdYaw, 0, dt);
         }
         return 0;
     }
