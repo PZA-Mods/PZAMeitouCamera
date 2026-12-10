@@ -6,6 +6,8 @@
 //   Between  after a shot: back to the two-shot, time faster, until the next shot or the release.
 //   Impact   a kill, a knockout or a severed limb by the shot's attacker on its target (seen by ShotWatch, or told by the caller): a cut to the
 //            close-up and the slowest time.
+//   Follow   0.8.0 (CameraApi.Follow): the camera rides behind a moving point a caller hands it (PZA's Air Combat's shells), FollowCore's chase;
+//            when the point is gone it lingers on the last place (the burst), then returns. No characters, no time hold (the caller keeps time).
 //   Return   the release: the camera eases back to the player's camera as it is drawn THIS frame, so it lands exactly on the player's camera
 //            and settings (the shots never touch the rig, a setting or the player's own camera layer; the game redraws those every frame).
 // Time is asked of PZA's SlowMo's hold door (SlowLink, holder "pza.camera.shot"), only when the caller handed time to the camera; never set here.
@@ -21,7 +23,7 @@ namespace PZA.Camera.Meitou;
 
 public static class Shots
 {
-    public enum Mode { None, Frame, Shot, Between, Impact, Return }
+    public enum Mode { None, Frame, Shot, Between, Impact, Return, Follow }
 
     public const string KillCamCaller = "pza.camera.killcam", PreviewCaller = "pza.camera.preview";
     public const double FrameMax = 120, BetweenMax = 3,   // 0.6.1: was 15; a caller that never releases kept the view 15 s (WASD headless run); 3 s still bridges strikes ~1 s apart
@@ -70,7 +72,7 @@ public static class Shots
     public static Mode Now => (Mode)s_mode;
 
     /// <summary>0.6.1: the Kit holds the camera (the two-shot, a shot, between shots, an impact); false on the way back and when idle.</summary>
-    public static bool Holding => s_mode is (int)Mode.Frame or (int)Mode.Shot or (int)Mode.Between or (int)Mode.Impact;
+    public static bool Holding => s_mode is (int)Mode.Frame or (int)Mode.Shot or (int)Mode.Between or (int)Mode.Impact or (int)Mode.Follow;
     public static bool Active => s_mode != (int)Mode.None;
     public static string Caller => s_caller;
     /// <summary>The angle on screen now ("OverShoulder", ...; "" = none).</summary>
@@ -115,10 +117,77 @@ public static class Shots
         return true;
     }
 
+    // 0.8.0 follow: the caller's point and heading (asked once a frame on the host thread), the eased heading, the last place seen, the run's
+    // time left, the linger (NaN = the point is still there), the side.
+    static Func<Vector3?>? s_where, s_heading;
+    static Vector3 s_fDir = Vector3.UnitZ, s_fLast;
+    static bool s_fSeen, s_fSnap;
+    static double s_fLinger = double.NaN, s_fLingerLen;
+    static Pose s_fGone;
+
+    /// <summary>0.8.0: a follow runs now (the camera rides a caller's moving point, or lingers on where it ended).</summary>
+    public static bool Following => s_mode == (int)Mode.Follow;
+
+    /// <summary>0.8.0 CameraApi.Follow: the camera cuts to a chase behind <paramref name="where"/> for up to <paramref name="seconds"/> of real
+    /// time; when it answers null (the shell is gone) the camera lingers <paramref name="linger"/> s on the last place, then eases back.</summary>
+    public static bool StartFollow(string caller, Func<Vector3?> where, Func<Vector3?>? heading, double seconds, double linger, string from)
+    {
+        if (!MayTake(caller))
+        {
+            bool on = SwitchOn(caller);
+            Counters.Add(on ? "follow.refused.busy" : "follow.refused.off");
+            Log.Line(on ? $"follow refused: {caller} ({from}) while {s_caller} has the camera" : $"follow refused: {SwitchName(caller)} are off ({caller}, {from})");
+            return false;
+        }
+        Vector3? first = Ask(where, "start");
+        if (first is null) { Counters.Add("follow.refused.nothing"); Log.Line($"follow refused: nothing to follow ({caller}, {from})"); return false; }
+        bool fresh = !Active || s_mode == (int)Mode.Return || s_caller != caller;
+        if (fresh) { s_havePose = false; s_last = ShotKind.None; s_freshFromPlayer = true; s_session = Driver.Host is { } h ? Access.Session(h) : null; }
+        s_caller = caller;
+        (s_att, s_vic) = (CharacterId.None, CharacterId.None);   // no characters: the kill cam's "same pair" and Impact never match a follow
+        Watch = null;
+        s_time = false;
+        s_endAfter = true;
+        s_focus = false;
+        s_preview = false;
+        (s_where, s_heading) = (where, heading);
+        (s_fLast, s_fSeen, s_fSnap, s_fLinger) = (first.Value, true, true, double.NaN);
+        s_fLingerLen = FollowCore.Linger(linger);
+        s_side = s_rng.Next(2) == 0 ? -1 : 1;
+        s_mode = (int)Mode.Follow;
+        s_inMode = 0;
+        s_left = FollowCore.Seconds(seconds);
+        s_kind = ShotKind.BoltFollow;
+        s_blendT = s_blendLen = 0;   // a cut: the point is fast, an ease would lag behind it
+        s_pendingPick = false;
+        s_playing = "Follow";
+        SlowLink.Release("a follow: the caller keeps time");
+        Counters.Add("shot.mode.Follow");
+        Log.Line($"shot: Follow for up to {s_left:0.#} s, linger {s_fLingerLen:0.#} s ({caller}; {from})");
+        return true;
+    }
+
+    /// <summary>The caller's point (or heading), guarded: a throw or a non-number counts as gone.</summary>
+    static Vector3? Ask(Func<Vector3?>? f, string what)
+    {
+        if (f is null) return null;
+        try
+        {
+            var v = f();
+            return v is { } p && float.IsFinite(p.X + p.Y + p.Z) ? p : null;
+        }
+        catch (Exception e)
+        {
+            Counters.Add("follow.caller_threw");
+            Log.Exception("follow: the caller's " + what, e);
+            return null;
+        }
+    }
+
     /// <summary>A kill, knockout or severed limb on the running shot (the caller's word or ShotWatch's): the close-up, slowest time.</summary>
     public static void Impact(string caller, string what, string from)
     {
-        if (!Active || s_mode == (int)Mode.Return || (caller != s_caller && caller != KillCamCaller)) { Counters.Add("shot.impact.ignored"); return; }
+        if (!Active || s_mode is (int)Mode.Return or (int)Mode.Follow || (caller != s_caller && caller != KillCamCaller)) { Counters.Add("shot.impact.ignored"); return; }
         Counters.Add("shot.impact." + what);
         Log.Line($"shot impact: {what} ({from})");
         Enter(Mode.Impact, ShotKind.ImpactClose, Driver.Settings.ShotImpactSeconds, from);
@@ -163,6 +232,7 @@ public static class Shots
     {
         if (Active && s_caller != KillCamCaller && s_mode != (int)Mode.Return)
         {
+            if (s_mode == (int)Mode.Follow) { Counters.Add("killcam.during_follow"); return; }
             if (att == s_att && vic == s_vic) Impact(s_caller, what, "seen by the camera");
             return;
         }
@@ -233,6 +303,7 @@ public static class Shots
             : Math.Clamp(double.IsFinite(Driver.Settings.ShotReturnSeconds) ? Driver.Settings.ShotReturnSeconds : 0.6, 0, 3);
         s_preview = false;
         Watch = null;
+        (s_where, s_heading) = (null, null);
         SlowLink.Release(why);
         Counters.Add("shot.return");
         Log.Line($"shot: back to the player's camera ({why})");
@@ -250,6 +321,7 @@ public static class Shots
         s_havePose = false;
         s_focus = false;
         Watch = null;
+        (s_where, s_heading) = (null, null);
         SlowLink.Release(why);
         DofOff(why);
         Counters.Add("shot.end");
@@ -274,6 +346,12 @@ public static class Shots
         s_session = session;
         if (!SwitchOn(s_caller) && s_mode != (int)Mode.Return) BeginReturn(SwitchName(s_caller) + " switched off");
         s_inMode += tdt;
+        if (s_mode == (int)Mode.Follow)
+        {
+            var fbase = new Pose(cam.Target, cam.Yaw, cam.Pitch, cam.Distance, cam.FieldOfView, cam.Roll);
+            if (FollowFrame(dt, tdt, ground) is { } fp) Write(cam, fbase, fp, Mode.Follow, applied);
+            return;
+        }
 
         CharacterSnapshot? a = null, v = null;
         foreach (var c in chars)
@@ -356,6 +434,41 @@ public static class Shots
             }
             else drawn = goal;
         }
+        Write(cam, basePose, drawn, mode, applied);
+    }
+
+    /// <summary>0.8.0: one frame of a follow (real <paramref name="dt"/>; <paramref name="tdt"/> stands still while paused): the chase while
+    /// the caller's point is there, the linger once it is gone, then the way back. Null: nothing drawn this frame.</summary>
+    static Pose? FollowFrame(float dt, float tdt, Func<float, float, float>? ground)
+    {
+        s_left -= tdt;
+        if (double.IsNaN(s_fLinger))
+        {
+            var at = Ask(s_where, "point");
+            if (at is { } p)
+            {
+                var motion = s_fSeen ? p - s_fLast : (Vector3?)null;
+                s_fDir = FollowCore.Heading(s_fDir, Ask(s_heading, "heading"), motion, dt, s_fSnap);
+                s_fSnap = false;
+                (s_fLast, s_fSeen) = (p, true);
+                if (s_left <= 0) { BeginReturn("the follow ran its time"); return null; }
+                Counters.Add("follow.chase");
+                return FollowCore.Chase(p, s_fDir, s_side) is { } c ? ShotCore.Lift(c, ground) : null;
+            }
+            s_fLinger = 0;
+            s_fGone = s_havePose ? s_drawn : FollowCore.Chase(s_fLast, s_fDir, s_side) ?? s_drawn;
+            Counters.Add("follow.gone");
+            Log.Line($"shot: Follow: the point is gone (burst or landed): lingering {s_fLingerLen:0.#} s on the last place");
+        }
+        s_fLinger += tdt;
+        if (s_fLinger >= s_fLingerLen || s_left <= -FollowCore.MaxLinger) { BeginReturn("the followed point is gone"); return null; }
+        Counters.Add("follow.linger");
+        return ShotCore.Lift(FollowCore.Linger(s_fGone, s_fLast, s_fLinger), ground);
+    }
+
+    /// <summary>Writes a drawn shot pose over the player's camera (lens noted, focus, CameraFocus for Tilt-Shift).</summary>
+    static void Write(WorldCamera cam, Pose basePose, Pose drawn, Mode mode, bool applied)
+    {
         if (!drawn.Finite) { Counters.Add("shot.not_finite"); return; }
         s_drawn = drawn;
         s_havePose = true;

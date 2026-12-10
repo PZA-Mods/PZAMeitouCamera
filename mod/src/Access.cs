@@ -9,6 +9,7 @@ using Meitou.Game.Host;
 using Meitou.Game.Host.Cameras;
 using Meitou.Game.Host.Input;
 using Meitou.Game.Rendering.Frame;
+using PZA.MeitouUi;
 
 namespace PZA.Camera.Meitou;
 
@@ -51,7 +52,8 @@ public static class Access
         if (hotkeys is null) missing.Add("type Meitou.Game.Ui.GameHotkeys");
         if (missing.Count > 0) return missing;
 
-        ApplyCamera = Need(AccessTools.Method(GameHost, "ApplyCamera", [typeof(CameraState)]), "GameHost.ApplyCamera(CameraState)", missing);
+        // Meitou 0.26.3-nightly.20261205.2 moved ApplyCamera to the CameraSync in host.CameraSync: found by shape, on either layout.
+        ApplyCamera = Need(PzaHostShape.Find(GameHost!, "ApplyCamera", [typeof(CameraState)], out _), "GameHost.ApplyCamera(CameraState) (or the camera sync's)", missing);
         PlaceSceneCameras = Need(AccessTools.Method(loop, "PlaceSceneCameras", Type.EmptyTypes), "GameLoop.PlaceSceneCameras()", missing);
         StrategyUpdate = Need(AccessTools.Method(typeof(StrategyCamera), "Update", [typeof(float), typeof(ActionState)]), "StrategyCamera.Update(float, ActionState)", missing);
         Resolve = Need(AccessTools.Method(typeof(InputBindings), "Resolve", [typeof(TickInput)]), "InputBindings.Resolve(TickInput)", missing);
@@ -131,18 +133,19 @@ public static class Access
     /// <summary>0.4.0: GameHost.NpcRange (private float): the character draw distance, the renderer's slider or settings.cfg's npc range (Meitou
     /// 0.20.1 - 0.22: characters are drawn only within it of the camera's eye). Optional: without it the long-lens guard stays off (logged).</summary>
     static PropertyInfo? s_npcRange;
+    static MemberInfo? s_npcRangeVia;
     static bool s_npcLooked;
     public static float? NpcRange(object host)
     {
         if (!s_npcLooked)
         {
             s_npcLooked = true;
-            s_npcRange = AccessTools.Property(GameHost, "NpcRange");
-            if (s_npcRange?.PropertyType != typeof(float)) s_npcRange = null;
+            // on GameHost, or (Meitou 0.26.3-nightly.20261205.2) on the CameraSync in host.CameraSync
+            s_npcRange = PzaHostShape.FindProperty(GameHost, "NpcRange", typeof(float), out s_npcRangeVia);
             Log.Line(s_npcRange is null ? "GameHost.NpcRange not found: the long-lens cameras are not kept inside the character draw distance"
                                         : "GameHost.NpcRange found: the long-lens cameras keep the characters drawn");
         }
-        try { return s_npcRange?.GetValue(host) is float r && float.IsFinite(r) ? r : null; }
+        try { return s_npcRange is not null && PzaHostShape.Owner(host, s_npcRangeVia) is { } owner && s_npcRange.GetValue(owner) is float r && float.IsFinite(r) ? r : null; }
         catch (Exception e) { Log.Exception("NpcRange", e); return null; }
     }
     public static void Notice(object player, string text) => s_notice!.Invoke(player, [text, false, null]);

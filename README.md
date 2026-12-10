@@ -1,4 +1,6 @@
-# PZA's Director's Kit for Meitou (beta 0.7.3)
+# PZA's Director's Kit for Meitou (beta 0.8.0)
+
+**Version 0.8.0 (beta, 2026-12-07):** runs on Meitou 0.27.0 and the 0.26.3 nightlies (the fix of 0.7.4), plus `CameraApi.Follow`, a chase camera other mods can use (such as PZA's Air Combat for its shells).
 
 **PZA's Director's Kit** (formerly PZA's Camera): fourteen ready-made camera looks for Meitou, one click each: Diorama, Isometric, Top-down, Side view, Hip level, Turntable, Chase, Bird's Eye, Cinematic
 and more, with Off-centre, Dutch angle, a 0.5x lens and Fisheye on top. Click the active camera again and you are back to Meitou's own. A port of

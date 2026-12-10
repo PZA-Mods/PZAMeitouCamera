@@ -4,6 +4,7 @@
 using HarmonyLib;
 using Meitou.Game.Host.Cameras;
 using Meitou.Game.Host.Input;
+using PZA.MeitouUi;
 
 namespace PZA.Camera.Meitou;
 
@@ -61,7 +62,8 @@ public static class Patches
 
     static void ApplyCameraPostfix(object __instance, CameraState s)
     {
-        try { Driver.OnApplied(__instance, s); }
+        // the instance is the GameHost, or (0.26.3 nightly .2) the CameraSync that holds it
+        try { if (PzaHostShape.HostOf(__instance, Access.GameHost) is { } host) Driver.OnApplied(host, s); }
         catch (Exception e) { Log.Exception("ApplyCamera postfix", e); }
     }
 

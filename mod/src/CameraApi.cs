@@ -4,8 +4,10 @@
 //   var api = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("PZA.Camera.Meitou.CameraApi")).FirstOrDefault(t => t is not null);
 // Characters are Meitou's own CharacterId (Meitou.Simulation), boxed by the reflection call. Any thread: the calls are queued and act at the
 // next drawn frame; the answers say whether the request was taken (the setting is on, the mod runs, nobody else holds the camera).
+// 0.8.0 (still contract version 1: an addition): Follow, a chase behind any moving point the caller hands over (PZA's Air Combat's shells).
 // Time: with time = true the camera asks PZA's SlowMo for the shots' speeds (holder "pza.camera.shot"); the slowest holder wins, so a caller
 // that hands time to the camera releases its own hold while the shots play. Without PZA's SlowMo, time is left alone.
+using System.Numerics;
 using Meitou.Simulation;
 
 namespace PZA.Camera.Meitou;
@@ -76,6 +78,19 @@ public static class CameraApi
     /// <summary>The end: the camera eases back to exactly the player's camera, and the shots' time hold ends. Only the caller that holds
     /// the camera releases it.</summary>
     public static void Release(string caller) => Driver.Queue(() => Shots.Release(caller ?? "?", "CameraApi.Release by " + caller), "CameraApi.Release");
+
+    /// <summary>0.8.0 (still contract version 1: an addition): the camera cuts to a chase behind a moving point: <paramref name="where"/> is
+    /// asked once a drawn frame (host thread) for the point now (a rocket, a shell, a stone: anything that flies; world units); null = it is gone
+    /// (burst or landed). <paramref name="heading"/> (may be null) gives its direction of flight; without it the camera reads the point's own
+    /// motion. When the point is gone the camera stays <paramref name="linger"/> real seconds (negative = 1.5; at most 5) looking at the last
+    /// place, pulling back so the burst is seen whole, then eases back to the player's camera. <paramref name="seconds"/>: the most it lasts,
+    /// real seconds (0 = 12; kept in 0.5 .. 20). No characters and no time hold: time stays the caller's (it may hold PZA's SlowMo itself).
+    /// Taken under the same rules as Shot (the "Called-shot shots" switch, one caller at a time); Release ends it early.</summary>
+    public static bool Follow(string caller, Func<Vector3?> where, Func<Vector3?>? heading = null, double seconds = 0, double linger = -1) =>
+        where is not null && Ask(caller, () => Shots.StartFollow(caller, where, heading, seconds, linger, "CameraApi.Follow"));
+
+    /// <summary>0.8.0: a follow runs now (the chase or its linger); false once it eases back.</summary>
+    public static bool Following => Shots.Following;
 
     /// <summary>0.6.0 (still contract version 1: an addition): a called-shot mod says it is there, best once at load (its IMod.Initialize or
     /// the first frame). The "Called-shot shots" switch is shown only to players who have such a mod; without this call it appears after the
