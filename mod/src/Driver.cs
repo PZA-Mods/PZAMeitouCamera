@@ -97,8 +97,32 @@ public static class Driver
     /// <summary>The camera drawn: Cinematic's current one, else the one picked.</summary>
     public static Cam Effective => Current == Cam.Cinematic ? s_cine : Current;
 
-    /// <summary>The window's buttons, the hotkeys and the debug row queue here; the next frame runs them (on the host thread).</summary>
-    public static void Queue(Action a, string what) => s_pending.Enqueue((a, what));
+    /// <summary>The window's buttons, the hotkeys and the debug row queue here; the next frame runs them (on the host thread). 0.8.2: at most
+    /// <see cref="MaxPending"/> wait; beyond that the oldest is dropped (where no frames run, e.g. a dedicated server, CameraApi calls would
+    /// otherwise pile up). A frame drains the queue, so single player never comes near it.</summary>
+    public static void Queue(Action a, string what)
+    {
+        s_pending.Enqueue((a, what));
+        while (s_pending.Count > MaxPending && s_pending.TryDequeue(out _)) Counters.Add("queue.dropped_oldest");
+    }
+
+    /// <summary>0.8.2: the most actions that wait for a frame.</summary>
+    public const int MaxPending = 64;
+
+    /// <summary>0.8.2: this is a multiplayer game (GameHost.Session is no WorldSession). 0.8.4: camera modes and shots draw there too, from
+    /// the replica's camera and snapshot; shots ask for no slow time (the server's clock is everyone's).</summary>
+    public static bool Joined;
+
+    /// <summary>Once a frame: notes a join (one log line per joined game) and its end.</summary>
+    static void CheckJoined(object? host)
+    {
+        bool joined = Access.Joined(host);
+        if (joined == Joined) return;
+        Joined = joined;
+        if (!joined) { Counters.Add("mp.left"); return; }
+        Counters.Add("mp.joined");
+        Log.Line("multiplayer: the camera modes and shots work on your own view; shots do not slow time there (the server's clock is shared).");
+    }
 
     /// <summary>How many actions wait, and dropping them (the offline check).</summary>
     public static int PendingCount => s_pending.Count;
@@ -164,7 +188,7 @@ public static class Driver
     static void LineUpSide()
     {
         double step = Settings.SideYawStep;
-        if (!Settings.SideAlign || !(step > 0) || float.IsNaN(s_charYaw) || Host is not { } h || Access.Session(h) is not { } s)
+        if (!Settings.SideAlign || !(step > 0) || float.IsNaN(s_charYaw) || Host is not { } h || Access.ViewOf(h) is not { } s)
         {
             SideOffsetDeg = 0;
             Log.Line("Side view: world steps (not following anyone, or Side view lines up is off)");
@@ -246,7 +270,7 @@ public static class Driver
             Log.Line($"zoom stops {c}: back to the researched {string.Join(" / ", StopsFor(c).Select(x => x.ToString("0")))} ({from})");
             return;
         }
-        if (Host is not { } h || Access.Session(h) is not { } s) { Counters.Add("stops.no_camera"); return; }
+        if (Host is not { } h || Access.ViewOf(h) is not { } s) { Counters.Add("stops.no_camera"); return; }
         var (stops, at) = ZoomStops.SetStop(StopsFor(c), k, s.Camera.Strategy.Distance);
         for (int i = 0; i < ZoomStops.N; i++) SetSetting($"Zs{c}{i}", stops[i]);
         s_zsIdx[(int)c] = at;
@@ -285,7 +309,7 @@ public static class Driver
             Notice(Strings.TF("msg.low.undo", u.Old.ToString("0", System.Globalization.CultureInfo.InvariantCulture)));
             return;
         }
-        float pitch = !float.IsNaN(s_pitch) ? s_pitch : Host is { } h && Access.Session(h) is { } s ? s.Camera.Strategy.Pitch : float.NaN;
+        float pitch = !float.IsNaN(s_pitch) ? s_pitch : Host is { } h && Access.ViewOf(h) is { } s ? s.Camera.Strategy.Pitch : float.NaN;
         if (float.IsNaN(pitch)) { Counters.Add("low.no_camera"); return; }
         double deg = Math.Round(Math.Clamp(pitch / CamCore.Deg, CamCore.MinPitchDeg, CamCore.MaxPitchDeg));
         s_lowUndo = (Settings.LowTilt, now);
@@ -356,15 +380,16 @@ public static class Driver
         RunPending();
         bool applied = s_applied;
         s_applied = false;
-        if (Host is not { } host || Access.Camera(host) is not { } cam || Access.Session(host) is not { } session) return;
+        CheckJoined(Host);
+        if (Host is not { } host || Access.Camera(host) is not { } cam || Access.ViewOf(host) is not { } view || view.Snapshot is not { } shown) return;
 
-        AtLoad(session, PzaUi.InGame && session.World.Player.Exists);
+        AtLoad(view.Session, PzaUi.InGame && view.HasPlayer);
 
-        Ground = session.Camera.GroundAt;
+        Ground = view.Camera.GroundAt;
         ShotWatch.HostFrame(s_clock.Elapsed.TotalSeconds);
-        SetPaused(session.Simulation.IsPaused);
+        SetPaused(view.Simulation.IsPaused);
         NpcRange = Access.NpcRange(host);
-        string? why = Current == Cam.Off ? null : Why(cam, session, applied);
+        string? why = Current == Cam.Off ? null : Why(cam, view, applied);
         SetStandDown(why);
         if (Current == Cam.Off || why is not null)
         {
@@ -379,7 +404,7 @@ public static class Driver
             s_bird.Ready = false;   // 0.7.0: after a stand-down Bird's Eye starts again from the camera as it is
             BirdYaw = float.NaN;
         }
-        else if (Effective == Cam.BirdsEye) DrawBird(cam, session, dt);
+        else if (Effective == Cam.BirdsEye) DrawBird(cam, shown, dt);
         else
         {
             if (Current == Cam.Cinematic) Cinematic(dt);
@@ -387,10 +412,11 @@ public static class Driver
         }
         // 0.5.0: a called shot draws over the player's camera (also while it is Off, or stood down for WASD Control's view: the shot was
         // asked for, and it eases back onto whatever that camera draws). Never on the title screen or in Meitou's free camera.
+        CamExit.Pad();   // 0.8.3: a controller leaves a shot (also forgets what it held once the shot is over)
         if (!Shots.Active) return;
         if (!PzaUi.InGame) Shots.Stop("the title screen");
-        else if (session.Camera.IsFree) Shots.Stop("Meitou's free camera");
-        else Shots.Apply(cam, session, dt, applied, session.CurrentSnapshot.Characters, session.CurrentSnapshot.Projectiles, session.Camera.GroundAt, Sight(session), Paused);
+        else if (view.Camera.IsFree) Shots.Stop("Meitou's free camera");
+        else Shots.Apply(cam, view.Session, dt, applied, shown.Characters, shown.Projectiles, view.Camera.GroundAt, Sight(view), Paused);
     }
 
     /// <summary>The pause, with a line when it starts or ends while something of ours moves on its own (Cinematic, Turntable, a shot).</summary>
@@ -407,11 +433,11 @@ public static class Driver
 
     /// <summary>0.5.0: the game's own test of a line (the navmesh's walls, rocks and buildings: World.Walkability.LineOfSight), for the shots'
     /// angle picker; the ground is sampled by the picker itself. Null when the world has none.</summary>
-    static Func<Vector3, Vector3, bool>? Sight(WorldSession session)
+    static Func<Vector3, Vector3, bool>? Sight(View view)
     {
         try
         {
-            var walk = session.World.Walkability;
+            var walk = view.Walkability;
             return walk is null ? null : (a, b) => walk.LineOfSight(a, b);
         }
         catch (Exception e) { Log.Exception("World.Walkability", e); return null; }
@@ -460,11 +486,11 @@ public static class Driver
     }
 
     /// <summary>Why it must not draw this frame, or null.</summary>
-    static string? Why(WorldCamera cam, WorldSession session, bool applied)
+    static string? Why(WorldCamera cam, View view, bool applied)
     {
         if (!PzaUi.InGame) return "the title screen";
         if (!applied) return "the cinema or a scene holds the camera";
-        if (session.Camera.IsFree) return "Meitou's free camera flies";
+        if (view.Camera.IsFree) return "Meitou's free camera flies";
         if (Access.WasdViewOn()) return "PZA's WASD Control has a view on";
         if (CamCore.Turned(cam.Yaw, cam.Pitch, cam.Distance, s_appYaw, s_appPitch, s_appDist))
             return "another camera turned the view (photo mode, a squad flight or another mod)";
@@ -620,10 +646,10 @@ public static class Driver
     /// <summary>Bird's Eye, each frame: the bird flies round the character the camera follows (the original's bird steering, scaled to the
     /// scene, BirdCore), the look stays on that character; while the game is paused the bird holds still. The ground hiding the character
     /// makes it climb and come in (Keep in view's own line test).</summary>
-    static void DrawBird(WorldCamera cam, WorldSession session, float dt)
+    static void DrawBird(WorldCamera cam, WorldSnapshot shown, float dt)
     {
         if (float.IsNaN(s_ourFov) || cam.FieldOfView != s_ourFov) s_gameFov = cam.FieldOfView;
-        var chars = session.CurrentSnapshot.Characters;
+        var chars = shown.Characters;
         var me = chars.FirstOrDefault(x => x.Id == s_charId);
         var subject = me?.Position ?? cam.Target;
         Vector3? mate = Mate(chars, me);
@@ -711,13 +737,13 @@ public static class Driver
     /// <summary>One strategy camera tick: the turning and settling cameras turn the rig. Only the game session's rig.</summary>
     public static void OnStrategyUpdate(StrategyCamera strat, float dt, ActionState a)
     {
-        if (Host is not { } host || Access.Session(host) is not { } session || !ReferenceEquals(session.Camera.Strategy, strat)) return;
+        if (Host is not { } host || Access.ViewOf(host) is not { } view || !ReferenceEquals(view.Camera.Strategy, strat)) return;
         double now = s_clock.Elapsed.TotalSeconds;
         if (a.Held(InputAction.RotateLeft) || a.Held(InputAction.RotateRight) || (a.Held(InputAction.Orbit) && a.MouseDelta != Vector2.Zero))
             s_userTurn = now;
-        var c = Followed(session, dt);
+        var c = Followed(view, dt);
         s_charYaw = c?.Yaw ?? float.NaN;
-        if (Current == Cam.Off || StandDown is not null || session.Camera.IsFree) return;
+        if (Current == Cam.Off || StandDown is not null || view.Camera.IsFree) return;
 
         float turn = YawTurn(Effective, strat.Yaw, dt, now - s_userTurn, c?.Yaw, s_charSpeed);
         if (MathF.Abs(turn) >= 1e-6f)
@@ -804,11 +830,11 @@ public static class Driver
     }
 
     /// <summary>The character the camera follows (F), else the first selected; its speed from the last tick (units per second).</summary>
-    static CharacterSnapshot? Followed(WorldSession session, float dt)
+    static CharacterSnapshot? Followed(View view, float dt)
     {
         CharacterId? id = PzaUi.Player is { } p ? Access.Follow(p) : null;
         if (id is null && PzaUi.SelectedCharacters() is { Count: > 0 } sel) id = sel[0];
-        if (id is not { } want || session.CurrentSnapshot.Characters.FirstOrDefault(x => x.Id == want) is not { } c)
+        if (id is not { } want || view.Snapshot?.Characters.FirstOrDefault(x => x.Id == want) is not { } c)
         {
             if (CamCore.FollowsCharacter(Effective)) Counters.Add("no_character");
             s_charId = CharacterId.None;

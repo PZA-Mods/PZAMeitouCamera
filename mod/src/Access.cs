@@ -31,7 +31,8 @@ public static class Access
     /// skips it for Shift+K and Shift+J only.</summary>
     public static MethodInfo HotkeyKey = null!;
 
-    public static AccessTools.FieldRef<object, WorldSession> Session = null!;
+    /// GameHost.Session: a WorldSession field to Meitou 0.27.1-nightly.20261211.2, a ClientSession field after (PzaSession); null on a replica.
+    public static PZA.MeitouUi.PzaSessionGetter Session = null!;
     public static AccessTools.FieldRef<object, WorldCamera> Camera = null!;
     public static AccessTools.FieldRef<object, object> Player = null!;
     /// <summary>PlayerInterface.Follow { get; } (CharacterId?): the character the camera follows (F).</summary>
@@ -59,7 +60,8 @@ public static class Access
         Resolve = Need(AccessTools.Method(typeof(InputBindings), "Resolve", [typeof(TickInput)]), "InputBindings.Resolve(TickInput)", missing);
         HotkeyKey = Need(AccessTools.Method(hotkeys!, "Key", [typeof(Key), typeof(bool)]), "GameHotkeys.Key(Key, bool)", missing);
 
-        Session = Field<WorldSession>(GameHost!, "Session", missing);
+        if (PZA.MeitouUi.PzaSession.Bind(GameHost) is { } session) Session = session;
+        else missing.Add("GameHost.Session (" + PZA.MeitouUi.PzaSession.Shape(GameHost) + ")");
         Camera = Field<WorldCamera>(GameHost!, "Camera", missing);
         var pf = AccessTools.Field(GameHost, "Player");
         if (pf is null || pf.FieldType != player) missing.Add("field GameHost.Player");
@@ -149,6 +151,37 @@ public static class Access
         catch (Exception e) { Log.Exception("NpcRange", e); return null; }
     }
     public static void Notice(object player, string text) => s_notice!.Invoke(player, [text, false, null]);
+
+    // 0.8.2: GameHost.Session read raw (typed object), for the joined-game test: Session above answers null for a replica.
+    static FieldInfo? s_rawField;
+    static PropertyInfo? s_rawProp;
+    static bool s_rawBound;
+
+    /// <summary>0.8.2: the host's session is a non-WorldSession (a multiplayer game's replica, the host's too). A failure to read =
+    /// not joined.</summary>
+    public static bool Joined(object? host) => Raw(host) is { } raw && raw is not WorldSession;
+
+    /// <summary>0.8.4: the camera's view of the host's session, a replica's too (View).</summary>
+    public static View? ViewOf(object? host) => View.Of(Raw(host));
+
+    /// <summary>The host's session object, whatever its type; null when there is none or it cannot be read. Never throws.</summary>
+    static object? Raw(object? host)
+    {
+        try
+        {
+            if (host is null || GameHost is null) return null;
+            if (!s_rawBound)
+            {
+                s_rawBound = true;
+                s_rawField = AccessTools.Field(GameHost, "Session");
+                if (s_rawField is { IsStatic: true }) s_rawField = null;
+                if (s_rawField is null && AccessTools.Property(GameHost, "Session") is { GetMethod: { IsStatic: false } } p && p.GetIndexParameters().Length == 0)
+                    s_rawProp = p;
+            }
+            return s_rawField is not null ? s_rawField.GetValue(host) : s_rawProp?.GetValue(host);
+        }
+        catch { return null; }
+    }
 
     #region Depth of field and Photo Mode (optional, 0.6.0)
 

@@ -22,7 +22,8 @@ public static class Patches
             lines.Add("patched GameLoop.PlaceSceneCameras postfix (the drawn camera: tilt, lens, distance, off-centre, roll)");
             h.Patch(Access.StrategyUpdate, postfix: Hook(nameof(StrategyUpdatePostfix)));
             lines.Add("patched StrategyCamera.Update postfix (the rig's yaw: turning and settling cameras)");
-            h.Patch(Access.Resolve, postfix: Hook(nameof(ResolvePostfix)));
+            // First: PZA's WASD Control clears the walking actions in its own Resolve postfix; this one only reads, so it goes before it
+            h.Patch(Access.Resolve, postfix: new HarmonyMethod(AccessTools.Method(typeof(Patches), nameof(ResolvePostfix))) { priority = Priority.First });
             lines.Add("patched InputBindings.Resolve postfix (Shift+K, Shift+J)");
             h.Patch(Access.HotkeyKey, prefix: Hook(nameof(HotkeyPrefix)));
             lines.Add("patched GameHotkeys.Key prefix (Shift+K / Shift+J no longer also put down / rescue)");
@@ -32,6 +33,18 @@ public static class Patches
             h.UnpatchAll(h.Id);
             throw;
         }
+        // 0.8.3, optional: Esc leaves a shot (before any window or mod sees it)
+        try
+        {
+            var uiKey = AccessTools.TypeByName("Meitou.Game.PlayerInterface") is { } pi ? AccessTools.Method(pi, "UiKey") : null;
+            if (uiKey is not null && uiKey.ReturnType == typeof(bool))
+            {
+                h.Patch(uiKey, prefix: Hook(nameof(UiKeyPrefix)));
+                lines.Add("shot exit: patched PlayerInterface.UiKey prefix (Esc leaves a shot)");
+            }
+            else lines.Add("shot exit: PlayerInterface.UiKey not found: a right click, the walking keys and a controller still leave a shot");
+        }
+        catch (Exception e) { lines.Add("shot exit: Esc not patched: " + e.GetType().Name + ": " + e.Message); }
         // 0.6.0, optional: Photo Mode starts from a shot's (or a camera's) view and lens, and leaving it gives the player's own lens back
         if (Access.PhotoEnter is { } enter)
         {
@@ -79,10 +92,22 @@ public static class Patches
         catch (Exception e) { Log.Exception("StrategyCamera.Update postfix", e); }
     }
 
-    static void ResolvePostfix(TickInput input)
+    static void ResolvePostfix(TickInput input, ActionState __result)
     {
-        try { Driver.OnResolve(input); }
+        try { Driver.OnResolve(input); CamExit.OnResolve(input, __result); }
         catch (Exception e) { Log.Exception("Resolve postfix", e); }
+    }
+
+    /// <summary>false = Esc left a shot: the game does nothing more with it.</summary>
+    static bool UiKeyPrefix(Key key, bool ctrl, ref bool __result)
+    {
+        try
+        {
+            if (!CamExit.OnUiKey(key, ctrl)) return true;
+            __result = true;
+            return false;
+        }
+        catch (Exception e) { Log.Exception("UiKey prefix", e); return true; }
     }
 
     /// <summary>false = skip the game's handler: only for K / J with Shift held (plain K / J stay Meitou's Put down / Rescue).</summary>

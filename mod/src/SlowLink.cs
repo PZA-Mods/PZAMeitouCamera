@@ -16,7 +16,7 @@ public static class SlowLink
     /// <summary>The shots' holder name in PZA's SlowMo's hold door.</summary>
     public const string Holder = "pza.camera.shot";
 
-    static MethodInfo? s_hold, s_release;
+    static MethodInfo? s_hold, s_release, s_endKillCam;
     static FieldInfo? s_settings;
     static long s_lastLook;
     static bool s_logged;
@@ -37,7 +37,7 @@ public static class SlowLink
     }
 
     /// <summary>Forgets what was found (the offline check).</summary>
-    public static void Reset() { s_hold = s_release = null; s_settings = null; s_lastLook = 0; s_logged = false; s_held = double.NaN; }
+    public static void Reset() { s_hold = s_release = s_endKillCam = null; s_settings = null; s_lastLook = 0; s_logged = false; s_held = double.NaN; }
 
     static void Find()
     {
@@ -60,6 +60,7 @@ public static class SlowLink
         }
         if (!ok) return;
         (s_hold, s_release) = (hold, release);
+        s_endKillCam = api.GetMethod("EndKillCam", BindingFlags.Public | BindingFlags.Static, Type.EmptyTypes);   // 0.5.7+; older: none
         s_settings = driver?.GetField("Settings", BindingFlags.Public | BindingFlags.Static);
     }
 
@@ -87,6 +88,14 @@ public static class SlowLink
         if (s_release is null) return;
         try { s_release.Invoke(null, [Holder]); Counters.Add("shot.time.release"); Log.Line($"shot time: released ({why})"); }
         catch (Exception e) { Log.Exception("SlowMoApi.Release", e); }
+    }
+
+    /// <summary>0.8.3: the player left a shot: PZA's SlowMo's kill cam moment ends too (0.5.7+; an older one runs out by itself, at most 3 s).</summary>
+    public static void EndKillCam(string why)
+    {
+        if (!Available || s_endKillCam is null) return;
+        try { s_endKillCam.Invoke(null, null); Counters.Add("shot.exit.killcam_time"); }
+        catch (Exception e) { Log.Exception("SlowMoApi.EndKillCam (" + why + ")", e); }
     }
 
     /// <summary>The speed held now (NaN = none).</summary>

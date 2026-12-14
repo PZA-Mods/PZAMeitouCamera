@@ -35,6 +35,8 @@ public sealed class CameraMod : IMod
         // 0.5.0: the shots watch landed hits (the running shot's impact; the kill cam shots)
         context.AddSystem("pza.camera.shotwatch", _ => new ShotWatch(), SystemAnchor.End);
         Log.Line($"called-shot shots {(Driver.Settings.Shots ? "on" : "off")} (CameraApi version {CameraApi.Version}); kill cam shots {(Driver.Settings.KillCamShots ? "on" : "off")}");
+        KitConsole.Version = version;
+        Log.Line(KitConsole.Register(context));
         context.AddDebugCommand("PZA's Camera: next camera", _ => Driver.DebugNext());
         context.AddDebugCommand("PZA's Camera: preview a called shot", _ => { Driver.Queue(() => Shots.Preview("F10"), "F10 preview"); return "PZA's Camera: preview"; });
         context.AddDebugCommand("PZA's Camera: window (Shift+K)", _ => { Driver.Queue(CamWindow.HotkeyToggle, "F10"); return "PZA's Camera window"; });

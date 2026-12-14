@@ -65,7 +65,7 @@ public static class CameraApi
     /// to the two-shot (time faster) until the next Shot or Release. <paramref name="kind"/>: one of <see cref="Kinds"/>; a blocked one falls
     /// back to the next. A kill, knockout or severed limb by the attacker on the target cuts to the close-up by itself.</summary>
     public static bool Shot(string caller, CharacterId attacker, CharacterId target, string kind = "Auto", double seconds = 0, bool time = true) =>
-        Ask(caller, () => Shots.Start(caller, attacker, target, Shots.Mode.Shot, ShotCore.Parse(kind), seconds, time, endAfter: false, "CameraApi.Shot " + kind));
+        !Shots.Muted(caller) && Ask(caller, () => Shots.Start(caller, attacker, target, Shots.Mode.Shot, ShotCore.Parse(kind), seconds, time, endAfter: false, "CameraApi.Shot " + kind));
 
     /// <summary>The caller's own word that the blow it just played was a kill, knockout or limb (<paramref name="what"/>: "kill", "knockout",
     /// "limb"): the close-up, the slowest time. Usually not needed (the camera sees the hit itself).</summary>
@@ -87,7 +87,13 @@ public static class CameraApi
     /// real seconds (0 = 12; kept in 0.5 .. 20). No characters and no time hold: time stays the caller's (it may hold PZA's SlowMo itself).
     /// Taken under the same rules as Shot (the "Called-shot shots" switch, one caller at a time); Release ends it early.</summary>
     public static bool Follow(string caller, Func<Vector3?> where, Func<Vector3?>? heading = null, double seconds = 0, double linger = -1) =>
-        where is not null && Ask(caller, () => Shots.StartFollow(caller, where, heading, seconds, linger, "CameraApi.Follow"));
+        where is not null && !Shots.Muted(caller) && Ask(caller, () => Shots.StartFollow(caller, where, heading, seconds, linger, "CameraApi.Follow"));
+
+    /// <summary>0.8.3 (still contract version 1: an addition): the player's way out, for a mod that read an exit input itself (PZA's SlowMo's
+    /// kill cam does): ends the shot, close-up or follow on screen, whoever holds it; nothing while the player is still picking a target.
+    /// The Kit reads Esc, a right click, the walking keys and a controller itself. A caller that was left is refused (Shot, Follow) for
+    /// 10 s, or until its next Frame or Release.</summary>
+    public static void PlayerExit(string why) => Driver.Queue(() => Shots.PlayerExit(why ?? "a mod"), "CameraApi.PlayerExit");
 
     /// <summary>0.8.0: a follow runs now (the chase or its linger); false once it eases back.</summary>
     public static bool Following => Shots.Following;

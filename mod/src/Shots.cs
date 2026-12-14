@@ -38,7 +38,7 @@ public static class Shots
     static double s_left, s_inMode, s_missing, s_recheck, s_blockedFor, s_blendT, s_blendLen;
     static Pose s_from, s_drawn;
     static Random s_rng = new();
-    static WorldSession? s_session;
+    static object? s_session;   // the session the run started in (View.Session)
     static Vector3 s_attPos, s_vicPos;
     static bool s_vicDown;
     /// <summary>0.6.1: the side of the last shot of this fight (kept so close-ups don't flip left / right) and the pair it was for.</summary>
@@ -103,10 +103,12 @@ public static class Shots
             return false;
         }
         if (att.IsNone || vic.IsNone) { Counters.Add("shot.refused.no_character"); return false; }
+        if (mode == Mode.Frame) { if (s_mutedCaller == caller) s_mutedCaller = ""; }   // a new pick: the player is asking for it again
+        else if (Muted(caller)) { Counters.Add("shot.refused.player_left"); Log.Line($"shot refused: the player just left {caller}'s shot ({from})"); return false; }
         bool fresh = !Active || s_mode == (int)Mode.Return || s_caller != caller;
         if (fresh) { s_havePose = false; s_last = ShotKind.None; s_freshFromPlayer = true; }
         s_caller = caller;
-        if (fresh) s_session = Driver.Host is { } h ? Access.Session(h) : null;   // a run started in this world (Apply stops it in another)
+        if (fresh) s_session = Driver.Host is { } h ? Access.ViewOf(h)?.Session : null;   // a run started in this world (Apply stops it in another)
         (s_att, s_vic) = (att, vic);
         Watch = new Watching(att, vic);
         s_time = time;
@@ -139,10 +141,11 @@ public static class Shots
             Log.Line(on ? $"follow refused: {caller} ({from}) while {s_caller} has the camera" : $"follow refused: {SwitchName(caller)} are off ({caller}, {from})");
             return false;
         }
+        if (Muted(caller)) { Counters.Add("follow.refused.player_left"); Log.Line($"follow refused: the player just left {caller}'s shot ({from})"); return false; }
         Vector3? first = Ask(where, "start");
         if (first is null) { Counters.Add("follow.refused.nothing"); Log.Line($"follow refused: nothing to follow ({caller}, {from})"); return false; }
         bool fresh = !Active || s_mode == (int)Mode.Return || s_caller != caller;
-        if (fresh) { s_havePose = false; s_last = ShotKind.None; s_freshFromPlayer = true; s_session = Driver.Host is { } h ? Access.Session(h) : null; }
+        if (fresh) { s_havePose = false; s_last = ShotKind.None; s_freshFromPlayer = true; s_session = Driver.Host is { } h ? Access.ViewOf(h)?.Session : null; }
         s_caller = caller;
         (s_att, s_vic) = (CharacterId.None, CharacterId.None);   // no characters: the kill cam's "same pair" and Impact never match a follow
         Watch = null;
@@ -184,6 +187,33 @@ public static class Shots
         }
     }
 
+    // 0.8.3: who the player left a moment ago (ExitCore): that caller, and the kill cam, stay off the camera for a few seconds.
+    static string s_mutedCaller = "";
+    static double s_mutedUntil, s_killMutedUntil;
+    /// <summary>Real seconds (the offline check sets its own clock).</summary>
+    public static Func<double> Clock = () => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
+
+    /// <summary>A shot, the moment between shots, a close-up or a follow holds the view: the player may leave it.</summary>
+    public static bool Skippable => ExitCore.Skippable(Now);
+
+    /// <summary>The player just left this caller's shot: it may not take the camera again yet (a new pick does).</summary>
+    public static bool Muted(string caller) => ExitCore.Muted(caller, Clock(), s_mutedCaller, s_mutedUntil)
+        || (caller == KillCamCaller && Clock() < s_killMutedUntil);
+
+    /// <summary>0.8.3: the player's way out (Esc, a right click, a walking key, a controller): the run ends now, whoever holds it.</summary>
+    public static bool PlayerExit(string why)
+    {
+        if (!Skippable) return false;
+        double now = Clock();
+        if (s_caller != KillCamCaller) (s_mutedCaller, s_mutedUntil) = (s_caller, now + ExitCore.MuteSeconds);
+        s_killMutedUntil = now + ExitCore.KillCamMuteSeconds;
+        Counters.Add("shot.exit");
+        Log.Line($"shot: left by the player ({why}); {(s_caller == KillCamCaller ? "no kill cam shot" : s_caller + " keeps off the camera")} for a few seconds");
+        BeginReturn("the player left it: " + why);
+        if (s_mode == (int)Mode.Return) s_blendLen = Math.Min(s_blendLen, ExitCore.ReturnSeconds);
+        return true;
+    }
+
     /// <summary>A kill, knockout or severed limb on the running shot (the caller's word or ShotWatch's): the close-up, slowest time.</summary>
     public static void Impact(string caller, string what, string from)
     {
@@ -196,6 +226,7 @@ public static class Shots
     /// <summary>The release: back to the player's camera (eased). Only the caller holding the camera (or "" = anyone: the window, a new world).</summary>
     public static void Release(string caller, string why)
     {
+        if (caller != "" && caller == s_mutedCaller) s_mutedCaller = "";   // its queue is over: the next one may have the camera
         if (!Active || s_mode == (int)Mode.Return) return;
         if (caller != "" && caller != s_caller) { Counters.Add("shot.release.not_owner"); return; }
         BeginReturn(why);
@@ -205,10 +236,10 @@ public static class Shots
     /// is the attacker, the nearest other character the target.</summary>
     public static string Preview(string from)
     {
-        if (Driver.Host is not { } h || Access.Session(h) is not { } session) return "no game";
+        if (Driver.Host is not { } h || Access.ViewOf(h)?.Snapshot is not { } shown) return "no game";
         CharacterId? me = PzaUi.Player is { } p ? Access.Follow(p) : null;
         if (me is null && PzaUi.SelectedCharacters() is { Count: > 0 } sel) me = sel[0];
-        var chars = session.CurrentSnapshot.Characters;
+        var chars = shown.Characters;
         var a = me is { } id ? chars.FirstOrDefault(c => c.Id == id) : null;
         if (a is null) { Log.Line($"preview: select a character first ({from})"); return "select a character first"; }
         CharacterSnapshot? best = null;
@@ -237,6 +268,7 @@ public static class Shots
             return;
         }
         if (!Driver.Settings.KillCamShots) return;
+        if (Muted(KillCamCaller)) { Counters.Add("killcam.player_left"); return; }
         if (Active && s_caller == KillCamCaller && s_mode != (int)Mode.Return && vic == s_vic) { Counters.Add("killcam.same_victim"); return; }
         // 0.6.1: the moment lasts at least the ease in, so the push-in is seen through (SlowMo's slow time has ended by then; that's fine)
         double ease = EaseSeconds();
@@ -291,6 +323,8 @@ public static class Shots
     static void Phase(ShotPhase phase, string why)
     {
         if (!s_time || !Driver.Settings.ShotTime) { SlowLink.Release("the caller keeps time"); return; }
+        // 0.8.4: in a multiplayer game the clock is the server's, shared by everyone: the shot plays at the game's speed
+        if (Driver.Joined) { Counters.Add("shot.mp.no_time"); SlowLink.Release("multiplayer"); return; }
         SlowLink.Hold(ShotCore.Speed(phase, Driver.Settings), phase + ", " + why);
     }
 
@@ -334,7 +368,7 @@ public static class Shots
 
     /// <summary>Once a frame, after the player's own camera was drawn (or handed back): draws the shot over it. <paramref name="applied"/>:
     /// the game copied its camera this frame (false while the cinema or a scene holds the camera: then nothing is written).</summary>
-    public static void Apply(WorldCamera cam, WorldSession session, float dt, bool applied, IReadOnlyList<CharacterSnapshot> chars,
+    public static void Apply(WorldCamera cam, object session, float dt, bool applied, IReadOnlyList<CharacterSnapshot> chars,
         IReadOnlyList<ProjectileSnapshot> bolts, Func<float, float, float>? ground, Func<Vector3, Vector3, bool>? clear, bool paused = false)
     {
         // while the game is paused the run's clocks stand still (a shot holds its angle, nothing times out, the preview waits); an ease that is
