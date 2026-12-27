@@ -267,6 +267,13 @@ public sealed class CamSettings
     [Setting("Kill cam shots", Hint = "When PZA's SlowMo's kill cam slows time for a kill, knockout or severed limb, your camera glides onto the target from your own zoom and eases in a little, then comes back.", VisibleWhen = nameof(SlowMoHere))]
     public bool KillCamShots { get; set; }
 
+    // 0.9.0: the bolt cam (BoltWatch), the Kit's own: works without PZA's SlowMo, only at the game's speed then
+    [Setting("Bolt cam", Hint = "The camera rides a crossbow bolt of your own characters that is going to kill, then holds on the target. Esc or a right click leaves it.")]
+    public bool BoltCam { get; set; }
+
+    [Setting("Bolt cam on knockouts", Hint = "Few bolts kill at once; most knock out. On: the camera also rides a bolt that will knock its target out.", VisibleWhen = nameof(BoltCam))]
+    public bool BoltCamKnockouts { get; set; }
+
     // 0.6.1 (the user, 2026-11-22): the kill cam keeps the player's view and only focuses and pushes in, both on sliders
     [Setting("Kill cam push-in", Hint = "How far the kill cam eases in, as a share of your own zoom (0 = it only turns to the target; 80 = about a close-up).", Min = 0, Max = 80, Step = 5, VisibleWhen = nameof(SlowMoHere))]
     public double KillCamPush { get; set; } = 25;

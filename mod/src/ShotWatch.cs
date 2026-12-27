@@ -17,7 +17,7 @@ public sealed class ShotWatch : ICombatHitObserver
     /// <summary>The selection and PZA's SlowMo's kill-cam switches, copied on the host thread each frame (tick thread reads them).</summary>
     public static volatile CharacterId[] Selected = [];
     public static volatile KillCamSwitches? KillCam;
-    public sealed record KillCamSwitches(bool Kills, bool Knockouts, bool Limbs, bool Own, double Seconds);
+    public sealed record KillCamSwitches(bool Kills, bool Knockouts, bool Limbs, bool Own, double Seconds, double Cooldown = KillWindow.DefaultCooldown);
 
     static readonly Dictionary<long, int> s_severed = new();
     /// <summary>0.6.1: one close-up per victim per time down (tick thread only).</summary>
@@ -42,6 +42,7 @@ public sealed class ShotWatch : ICombatHitObserver
     public void HitResolved(World world, in CombatHit hit)
     {
         if (!ReferenceEquals(world, s_world)) { s_world = world; s_severed.Clear(); Gate.Clear(); }
+        BoltWatch.Landed(world, hit);
         var watch = Shots.Watch;
         var kc = Driver.Settings.KillCamShots ? KillCam : null;
         bool onShot = watch is not null && hit.Attacker == watch.Attacker && hit.Victim == watch.Victim;
@@ -91,7 +92,7 @@ public sealed class ShotWatch : ICombatHitObserver
         if (now - s_lastRead < 0.5) return;
         s_lastRead = now;
         var k = SlowLink.KillCam();
-        var next = k is { On: true } x ? new KillCamSwitches(x.Kills, x.Knockouts, x.Limbs, x.Own, x.Seconds) : null;
+        var next = k is { On: true } x ? new KillCamSwitches(x.Kills, x.Knockouts, x.Limbs, x.Own, x.Seconds, x.Cooldown) : null;
         if ((next is null) != (KillCam is null))
             Log.Line(next is null ? "kill cam shots: waiting for PZA's SlowMo's kill cam (not installed, or its kill cam is off)" : "kill cam shots: following PZA's SlowMo's kill cam");
         KillCam = next;

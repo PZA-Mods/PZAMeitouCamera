@@ -78,6 +78,10 @@ public static class Driver
     static float s_charSpeed;
     static (double Old, double At)? s_lowUndo;
     static float s_charYaw = float.NaN;
+    const float ExtraZoomAt = 1990f, MaxExtraZoom = 3f;
+    static float s_extraZoom = 1f, s_wheel, s_birdExtra = 1f;
+    /// <summary>0.8.6: zoom-out multiplier beyond Meitou's 2000 u boom cap (1..3 -> up to 6000 u = 600 m).</summary>
+    public static float ExtraZoom => s_extraZoom;
     // 0.3.0: zoom stops (the pinned stop per camera, -1 = not pinned yet), Keep in view, Side view's line-up, the Diorama look
     static readonly int[] s_zsIdx = Enumerable.Repeat(-1, Enum.GetValues<Cam>().Length).ToArray();
     static KeepView.State s_kv = KeepView.State.Home;
@@ -339,11 +343,76 @@ public static class Driver
     public static void OnResolve(TickInput input)
     {
         if (PzaUi.Typing) return;
+        if (input.Wheel != 0f) s_wheel += input.Wheel;
         bool shift = input.IsDown(Key.LeftShift) || input.IsDown(Key.RightShift);
         bool ctrlAlt = input.IsDown(Key.LeftControl) || input.IsDown(Key.RightControl) || input.IsDown(Key.LeftAlt) || input.IsDown(Key.RightAlt);
         if (!shift || ctrlAlt) return;
-        if (input.WasPressed(Key.K)) { Counters.Add("key.shift_k"); Queue(() => CamWindow.HotkeyToggle(), "Shift+K"); }
+        if (input.WasPressed(Key.K)) { Counters.Add("key.shift_k"); Queue(OnShiftK, "Shift+K"); }
         if (input.WasPressed(Key.J)) { Counters.Add("key.shift_j"); Queue(() => CaptureLow("Shift+J"), "Shift+J"); }
+    }
+
+    /// <summary>0.8.6: behind-the-PC pitch (degrees) used when Shift+K exits Bird's Eye View straight back to the normal camera.</summary>
+    public const float BirdExitPitchDeg = 20f;
+
+    /// <summary>0.8.6: Shift+K exits Bird's Eye straight back to normal camera oriented behind the PC; otherwise toggles the window.</summary>
+    public static void OnShiftK()
+    {
+        if (Current == Cam.BirdsEye) { ExitBirdsEyeBehind("Shift+K"); return; }
+        CamWindow.HotkeyToggle();
+    }
+
+    /// <summary>0.8.6: leaves Bird's Eye View straight to Off, tucks the window away if open, and places the strategy camera nicely behind
+    /// where the followed/selected PC is facing (preserving the current zoom distance).</summary>
+    public static void ExitBirdsEyeBehind(string from)
+    {
+        Pick(Cam.Off, from);
+        if (CamWindow.Window is { IsOpen: true }) CamWindow.Window.Close();
+        if (Host is not { } host || Access.ViewOf(host) is not { } view) { Counters.Add("bird.exit_no_view"); return; }
+        var strat = view.Camera.Strategy;
+        var pc = Followed(view, 0);
+        if (pc is null && s_charId != CharacterId.None) pc = view.Snapshot?.Characters.FirstOrDefault(x => x.Id == s_charId);
+        float? charYaw = pc is not null ? pc.Yaw : float.IsFinite(s_charYaw) ? s_charYaw : null;
+        if (charYaw is not { } cy) { Counters.Add("bird.exit_no_char"); return; }
+        float yaw = CamCore.ChaseYaw(cy, front: false);
+        float pitch = BirdExitPitchDeg * CamCore.Deg;
+        float dist = strat.Distance;
+        var pivot = pc is not null ? new Vector2(pc.Position.X, pc.Position.Z) : strat.PivotXz;
+        float? height = pc is not null ? pc.Position.Y : null;
+        Access.PlaceStrategy(strat, pivot, yaw, pitch, dist, height);
+        if (Access.Camera(host) is { } cam)
+        {
+            cam.Yaw = yaw;
+            cam.Pitch = pitch;
+            cam.Distance = dist * s_extraZoom;
+            if (pc is not null) cam.Target = pc.Position;
+        }
+        Counters.Add("bird.exit_behind");
+        Log.Line($"bird's eye: exited behind PC (yaw {yaw / CamCore.Deg:0} deg, pitch {BirdExitPitchDeg:0} deg, dist {dist * s_extraZoom:0}, {from})");
+    }
+
+    /// <summary>0.8.6: lets the mouse wheel zoom smoothly past Meitou's 2000 u boom cap (up to 6000 u = 600 m) for giant mounts and flight.
+    /// Scrolling back in smoothly pulls extra zoom down to 1x before the rig zooms closer than 2000 u.</summary>
+    static void StepExtraZoom(StrategyCamera strat, bool isFree)
+    {
+        float w = s_wheel;
+        s_wheel = 0f;
+        if (isFree || Shots.Active || Access.WasdViewOn()) { s_extraZoom = 1f; return; }
+        if (strat.Distance >= ExtraZoomAt && w < 0f)
+        {
+            s_extraZoom = Math.Clamp(s_extraZoom * MathF.Pow(1.2f, -w), 1f, MaxExtraZoom);
+            Counters.Add("zoom.extra_out");
+        }
+        else if (s_extraZoom > 1.0001f && w > 0f)
+        {
+            s_extraZoom = Math.Clamp(s_extraZoom * MathF.Pow(1.2f, -w), 1f, MaxExtraZoom);
+            if (s_extraZoom > 1.0001f && strat.Distance < 1999f)
+                Access.PlaceStrategy(strat, strat.PivotXz, strat.Yaw, strat.Pitch, 2000f);
+            Counters.Add("zoom.extra_in");
+        }
+        else if (strat.Distance < 1900f && s_extraZoom > 1.0001f)
+        {
+            s_extraZoom = 1f;
+        }
     }
 
     /// <summary>The game's hotkey handler must not also run Put down (K) or Rescue (J) for our Shift chords.</summary>
@@ -369,6 +438,35 @@ public static class Driver
         if (s_started || !ready) return;
         s_started = true;
         if (Settings.StartOn && Current == Cam.Off) Pick(Cam.Diorama, "Camera on at load");
+    }
+
+    /// <summary>0.8.0: called from KitCameraModifier.ModifyCamera (public ICameraModifier). Drives OnFrame and forwards scoped
+    /// CinematicView / DoF / FOV overrides to Meitou's native CameraModifierContext.</summary>
+    public static void OnCameraModifier(ref global::Meitou.Modding.CameraModifierContext ctx)
+    {
+        OnFrame();
+        if (Host is not { } host || Access.Camera(host) is not { } cam) return;
+        if (!float.IsNaN(s_ourFov) && cam.FieldOfView == s_ourFov)
+            ctx.FieldOfViewOverride = s_ourFov;
+        if (Shots.Active && cam.FocusDistance is not null && cam.Aperture is not null)
+        {
+            ctx.CinematicView = true;
+            ctx.FocusDistance = cam.FocusDistance;
+            ctx.Aperture = cam.Aperture;
+        }
+    }
+
+    /// <summary>0.8.0: Photo Mode lifecycle via public ICameraModifier.OnPhotoModeChanged.</summary>
+    public static void OnPhotoModeChanged(bool active)
+    {
+        if (active)
+        {
+            bool shot = Shots.Active;
+            if (shot) Shots.Stop("Photo Mode starts from the shot's view");
+            s_ourFov = float.NaN;
+            s_ourRoll = 0;
+            Counters.Add(shot ? "photo.from_shot" : "photo.enter");
+        }
     }
 
     /// <summary>Once a frame, after the follow camera and the other mods placed the drawn camera.</summary>
@@ -397,6 +495,8 @@ public static class Driver
             // and clears our roll: without this, a telephoto camera (e.g. PixelIsometric 15 deg) left its lens on the camera
             // during WASD's settle frame, poisoning WASD's saved game lens and our BaseFov on return.
             HandBack(cam, quiet: Shots.Active);
+            if (Current == Cam.Off && s_extraZoom > 1.0001f && Why(cam, view, applied) is null)
+                cam.Distance *= s_extraZoom;
             s_pitch = float.NaN;
             s_kv = KeepView.State.Home;
             (s_kvShownExtra, s_kvShownZoom) = (0, 1);
@@ -452,9 +552,7 @@ public static class Driver
         Counters.Add("lens.left_to_view_mod");
     }
 
-    /// <summary>0.6.0: Photo Mode is starting (PhotoMode.Enter prefix, host thread). A running shot ends here (its time hold and depth of field
-    /// are handed back first); Photo Mode then starts at the drawn eye, which is the shot's. Returns whether the drawn lens is ours and the player's
-    /// own lens, for the postfix.</summary>
+    /// <summary>Legacy helper kept for offline checks; runtime Photo Mode handover now uses ICameraModifier.OnPhotoModeChanged.</summary>
     public static (bool Ours, float GameFov) BeforePhoto()
     {
         bool shot = Shots.Active;
@@ -462,19 +560,6 @@ public static class Driver
         bool ours = !float.IsNaN(s_ourFov) && !float.IsNaN(s_gameFov) && Host is { } h && Access.Camera(h) is { } cam && cam.FieldOfView == s_ourFov;
         Counters.Add(shot ? "photo.from_shot" : "photo.enter");
         return (ours, s_gameFov);
-    }
-
-    /// <summary>0.6.0: Photo Mode has started with our lens on the drawn camera: it keeps that lens (the shot or camera as framed), but leaving it
-    /// now puts the player's own lens back (before, Photo Mode saved ours and left the player with it). Photo Mode owns the lens from here on, so
-    /// the stand-down's hand-back must not take it.</summary>
-    public static void AfterPhoto(object photo, (bool Ours, float GameFov) st)
-    {
-        if (!st.Ours) { Log.Line("Photo Mode: the lens on screen was the player's own; nothing to hand over"); return; }
-        Access.SetPhotoReturnLens(photo, st.GameFov);
-        s_ourFov = float.NaN;
-        s_ourRoll = 0;
-        Counters.Add("photo.lens_handed_over");
-        Log.Line($"Photo Mode starts with this camera's lens; leaving it puts your own {st.GameFov / CamCore.Deg:0.#} degrees back");
     }
 
     /// <summary>0.5.0: a shot wrote its lens over the player's. The player's lens is remembered as the game's, and ours is the shot's, so the
@@ -523,7 +608,8 @@ public static class Driver
         else s_pitch = cam.Pitch;
 
         float fov = CamCore.Fov(eff, Settings, baseFov, Settings.WideLens);
-        float zoom = eff == Cam.HipLevel ? MathF.Min(cam.Distance, (float)Settings.HipZoomMax) : cam.Distance;
+        float baseDist = cam.Distance * s_extraZoom;
+        float zoom = eff == Cam.HipLevel ? MathF.Min(baseDist, (float)Settings.HipZoomMax) : baseDist;
         fov = GuardLens(eff, ref zoom, fov, baseFov);
         float distance = zoom * CamCore.DistanceFactor(eff, baseFov, fov);
         var point = cam.Target;
@@ -653,12 +739,16 @@ public static class Driver
         var me = chars.FirstOrDefault(x => x.Id == s_charId);
         var subject = me?.Position ?? cam.Target;
         Vector3? mate = Mate(chars, me);
+        // 0.8.6: when the subject is high above terrain (riding Stobe or flying), orbit at the subject's altitude instead of hugging the desert floor
+        Func<float, float, float>? birdGround = Ground is { } g
+            ? (x, z) => { float gy = g(x, z); return float.IsFinite(gy) ? MathF.Max(gy, subject.Y) : subject.Y; }
+            : null;
 
-        var preset = BirdZoom(cam.Distance, dt, subject);   // 0.7.1: read before the bird's distance is written over the rig's zoom
-        if (!s_bird.Ready) { s_bird = BirdCore.Start(cam.Eye, subject, Ground, preset, s_birdRng); Log.Line("bird's eye: the bird takes off from your camera"); }
+        var preset = BirdZoom(cam.Distance, dt, subject, birdGround);   // 0.7.1: read before the bird's distance is written over the rig's zoom
+        if (!s_bird.Ready) { s_bird = BirdCore.Start(cam.Eye, subject, birdGround, preset, s_birdRng); Log.Line("bird's eye: the bird takes off from your camera"); }
         double step = Paused ? 0 : dt;
         bool blocked = Settings.KeepInView && KeepView.Blocked(s_bird.Look, s_bird.Pos, Ground, new KeepView.Params(MaxExtra: Math.Clamp(Settings.KeepInViewMaxTilt, 5, 60) * CamCore.Deg), out _);
-        if (BirdCore.Step(ref s_bird, step, subject, mate, Ground, blocked, preset, s_birdRng) is { } said) BirdSaid(said);
+        if (BirdCore.Step(ref s_bird, step, subject, mate, birdGround, blocked, preset, s_birdRng) is { } said) BirdSaid(said);
         s_bird.Look = BirdCore.LookStep(s_bird.Look, s_bird.Pos, subject, step, preset);
         if (blocked) Counters.Add("bird.blocked");
         if (me is null) Counters.Add("bird.no_character");
@@ -681,17 +771,34 @@ public static class Driver
     /// <summary>0.7.1: the mouse wheel zooms Bird's Eye. The game's zoom (the rig's boom, <paramref name="zoom"/>) sets how wide and high the
     /// bird flies (BirdCore.ZoomShare: 0.3x to 3x the preset); the share eases over about a quarter second and the bird's circle grows or
     /// shrinks with it, so a wheel notch never jerks the view. The game keeps the zoom, so it is remembered as Meitou's own.</summary>
-    static BirdPreset BirdZoom(float zoom, float dt, Vector3 subject)
+    static BirdPreset BirdZoom(float zoom, float dt, Vector3 subject, Func<float, float, float>? birdGround)
     {
         double want = BirdCore.ZoomShare(zoom);
         double was = s_birdShare;
         s_birdShare = double.IsNaN(was) ? want : was + (want - was) * Math.Min(1, 4 * Math.Max(0, dt));
-        if (!double.IsNaN(was) && Math.Abs(s_birdShare - was) > 1e-9)
+        float wasExtra = s_birdExtra;
+        s_birdExtra = wasExtra + (s_extraZoom - wasExtra) * Math.Min(1f, 4f * Math.Max(0f, dt));
+        if (!double.IsNaN(was))
         {
-            BirdCore.Rescale(ref s_bird, s_birdShare / was, subject, Ground);
-            Counters.Add("bird.zoom");
+            double ratio = (s_birdShare * s_birdExtra) / Math.Max(1e-9, was * wasExtra);
+            if (Math.Abs(ratio - 1.0) > 1e-6)
+            {
+                BirdCore.Rescale(ref s_bird, ratio, subject, birdGround);
+                Counters.Add("bird.zoom");
+            }
         }
-        return BirdCore.Scaled(BirdPreset.Default with { WalkHold = Settings.BirdWalkHold }, s_birdShare);
+        var p = BirdCore.Scaled(BirdPreset.Default with { WalkHold = Settings.BirdWalkHold }, s_birdShare);
+        if (s_birdExtra <= 1.0001f) return p;
+        double e = s_birdExtra;
+        return p with
+        {
+            LeashMin = p.LeashMin * e,
+            LeashMax = p.LeashMax * e,
+            CeilMin = p.CeilMin * e,
+            CeilMax = p.CeilMax * e,
+            MaxSpeed = p.MaxSpeed * e,
+            Cruise = Math.Min(p.MaxSpeed * e, p.Cruise * Math.Sqrt(e)),
+        };
     }
 
     /// <summary>Another of the player's characters near the subject (the nearest within the leash), for the bird's swing past a mate.</summary>
@@ -738,6 +845,7 @@ public static class Driver
     public static void OnStrategyUpdate(StrategyCamera strat, float dt, ActionState a)
     {
         if (Host is not { } host || Access.ViewOf(host) is not { } view || !ReferenceEquals(view.Camera.Strategy, strat)) return;
+        StepExtraZoom(strat, view.Camera.IsFree);
         double now = s_clock.Elapsed.TotalSeconds;
         if (a.Held(InputAction.RotateLeft) || a.Held(InputAction.RotateRight) || (a.Held(InputAction.Orbit) && a.MouseDelta != Vector2.Zero))
             s_userTurn = now;

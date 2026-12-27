@@ -25,7 +25,7 @@ public static class Shots
 {
     public enum Mode { None, Frame, Shot, Between, Impact, Return, Follow }
 
-    public const string KillCamCaller = "pza.camera.killcam", PreviewCaller = "pza.camera.preview";
+    public const string KillCamCaller = "pza.camera.killcam", PreviewCaller = "pza.camera.preview", BoltCaller = "pza.camera.bolt";
     public const double FrameMax = 120, BetweenMax = 3,   // 0.6.1: was 15; a caller that never releases kept the view 15 s (WASD headless run); 3 s still bridges strikes ~1 s apart
                          MissingMax = 1, BlockedMax = 0.25, PreviewFrame = 1.2;
 
@@ -89,8 +89,8 @@ public static class Shots
 
     /// <summary>0.6.1 (a code review, 2026-11-22): the switch that governs <paramref name="caller"/>: the kill cam's own "Kill cam shots",
     /// everyone else's "Called-shot shots". Before, the kill cam was refused whenever called-shot shots were off.</summary>
-    public static bool SwitchOn(string caller) => caller == KillCamCaller ? Driver.Settings.KillCamShots : Driver.Settings.Shots;
-    static string SwitchName(string caller) => caller == KillCamCaller ? "kill cam shots" : "called-shot shots";
+    public static bool SwitchOn(string caller) => caller switch { KillCamCaller => Driver.Settings.KillCamShots, BoltCaller => Driver.Settings.BoltCam, _ => Driver.Settings.Shots };
+    static string SwitchName(string caller) => caller switch { KillCamCaller => "kill cam shots", BoltCaller => "the bolt cam", _ => "called-shot shots" };
 
     /// <summary>Starts or changes a run. <paramref name="mode"/>: Frame, Shot or Impact.</summary>
     public static bool Start(string caller, CharacterId att, CharacterId vic, Mode mode, ShotKind want, double seconds, bool time, bool endAfter, string from)
@@ -269,11 +269,19 @@ public static class Shots
         }
         if (!Driver.Settings.KillCamShots) return;
         if (Muted(KillCamCaller)) { Counters.Add("killcam.player_left"); return; }
-        if (Active && s_caller == KillCamCaller && s_mode != (int)Mode.Return && vic == s_vic) { Counters.Add("killcam.same_victim"); return; }
+        double nowK = Clock();
+        if (Active && s_caller == KillCamCaller && s_mode != (int)Mode.Return)
+        {   // 0.8.7: one shot per fight: the blow makes it last longer (the view stays on the first target), up to the window's cap
+            s_left = KillWindow.Extend(s_left, Math.Max(double.IsFinite(seconds) ? seconds : 0, 0.25), s_kcStart, nowK);
+            Counters.Add(vic == s_vic ? "killcam.same_victim" : "killcam.merged");
+            return;
+        }
+        if (KillWindow.Cooling(nowK, s_kcLastEnd, what, KillCamCooldown())) { Counters.Add("killcam.cooldown"); return; }
         // 0.6.1: the moment lasts at least the ease in, so the push-in is seen through (SlowMo's slow time has ended by then; that's fine)
         double ease = EaseSeconds();
         if (!Start(KillCamCaller, att, vic, Mode.Impact, ShotKind.ImpactClose, Math.Max(double.IsFinite(seconds) ? seconds : 0, ease), time: false, endAfter: true,
             "PZA's SlowMo kill cam: " + what)) return;
+        s_kcStart = nowK;
         s_focus = true;
         s_focusT = 0;
         s_pendingPick = false;
@@ -281,6 +289,24 @@ public static class Shots
         Counters.Add("killcam.focus");
         Log.Line($"kill cam focus: your view glides onto the target and eases in {PushPercent():0}% over {ease:0.0} s ({what})");
     }
+
+    /// <summary>0.9.0: a bolt of the player's own is on its way to a kill (BoltWatch): ride it, then hold on the target. Never over a caller's run.</summary>
+    public static void BoltMoment(CharacterId att, CharacterId vic, string what, float flight)
+    {
+        if (!Driver.Settings.BoltCam || Muted(BoltCaller) || Active && s_mode != (int)Mode.Return) { Counters.Add("boltcam.not_now"); return; }
+        double speed = Driver.Settings.ShotTime && !Driver.Joined && SlowLink.Available ? Math.Max(0.05, ShotCore.Speed(ShotPhase.Shot, Driver.Settings)) : 1;
+        double seconds = Math.Clamp(flight / speed + 0.8, 0.8, 6);
+        if (Start(BoltCaller, att, vic, Mode.Shot, ShotKind.BoltFollow, seconds, time: true, endAfter: true, $"a bolt on its way to a {what}, {flight:0.00} s of flight")) Counters.Add("boltcam.ride");
+    }
+
+    /// <summary>0.8.7: when the kill cam shot began and when the last one ended (Clock seconds; NaN = never).</summary>
+    static double s_kcStart, s_kcLastEnd = double.NaN;
+
+    /// <summary>PZA's SlowMo's wait between kill cam moments (its setting, read twice a second), else the default.</summary>
+    static double KillCamCooldown() => ShotWatch.KillCam?.Cooldown ?? KillWindow.DefaultCooldown;
+
+    /// <summary>Forgets the cooldown (the offline check).</summary>
+    public static void ForgetKillCamWindow() { s_kcStart = 0; s_kcLastEnd = double.NaN; }
 
     static double EaseSeconds() => Math.Clamp(double.IsFinite(Driver.Settings.KillCamEase) ? Driver.Settings.KillCamEase : 1.5, 0.5, 3);
     static double PushPercent() => Math.Clamp(double.IsFinite(Driver.Settings.KillCamPush) ? Driver.Settings.KillCamPush : 25, 0, ShotCore.KillPushMax);
@@ -330,6 +356,7 @@ public static class Shots
 
     static void BeginReturn(string why)
     {
+        if (s_caller == KillCamCaller && s_mode != (int)Mode.Return) s_kcLastEnd = Clock();
         s_mode = (int)Mode.Return;
         s_from = s_drawn;
         s_blendT = 0;
@@ -348,6 +375,7 @@ public static class Shots
     public static void Stop(string why)
     {
         if (s_mode == (int)Mode.None) return;
+        if (s_caller == KillCamCaller && s_mode != (int)Mode.Return) s_kcLastEnd = Clock();
         s_mode = (int)Mode.None;
         s_caller = "";
         s_playing = "";
@@ -565,7 +593,7 @@ public static class Shots
         Vector3 dir = default;
         foreach (var b in bolts)
             if (b.Shooter == s_att && !b.Stuck) { bolt = b.Position; dir = b.Direction; }   // the newest in flight
-        return new ShotScene(s_attPos, s_vicPos, bolt, dir, a?.RangedDrawn ?? false, s_vicDown);
+        return new ShotScene(s_attPos, s_vicPos, bolt, dir, a?.RangedDrawn ?? false, s_vicDown, RideBolt: s_caller == BoltCaller);
     }
 
     static List<Vector3> Others(IReadOnlyList<CharacterSnapshot> chars, ShotScene s)
@@ -590,6 +618,11 @@ public static class Shots
         var w = want ?? s_kind;
         int keep = s_sidePair == (s_att, s_vic) ? s_keepSide : 0;
         var pick = ShotCore.Choose(w, scene, fov, ground, others, clear, s_rng, avoid: s_last, keepSide: keep);
+        if (s_caller == BoltCaller && pick.Kind is not (ShotKind.BoltFollow or ShotKind.ImpactClose))
+        {   // 0.9.0: the bolt cam is the ride and the hit, nothing else: no view from high above when a wall is in the way
+            BeginReturn("the bolt cam has no clear view");
+            return;
+        }
         if (pick.Kind == ShotKind.None)
         {
             Counters.Add("shot.all_blocked");

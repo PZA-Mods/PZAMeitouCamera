@@ -17,12 +17,10 @@ public static class Access
 {
     /// <summary>Meitou.Game.GameHost (internal).</summary>
     public static Type GameHost = null!;
-    /// <summary>GameHost.ApplyCamera(CameraState) (internal): the rig's camera copied to the drawn one, once a frame (GameLoop.MoveCamera; not while
-    /// the cinema holds the camera).</summary>
+    /// <summary>Meitou.Game.Host.CameraSync (internal, 0.27+): holds ApplyCamera and NpcRange.</summary>
+    public static Type? CameraSync;
+    /// <summary>CameraSync.ApplyCamera(CameraState) (or GameHost.ApplyCamera on older Meitou).</summary>
     public static MethodInfo ApplyCamera = null!;
-    /// <summary>GameLoop.PlaceSceneCameras() (private): once a frame after MoveCamera: the follow camera's target, WASD Control's views (its
-    /// SandboxScenario.FollowCamera postfix), the title's camera. Its postfix runs before KeepEyeAboveGround and UpdateView (picking).</summary>
-    public static MethodInfo PlaceSceneCameras = null!;
     /// <summary>StrategyCamera.Update(float, ActionState) (public): the strategy camera's tick, before the rig's leash and the state it keeps.</summary>
     public static MethodInfo StrategyUpdate = null!;
     /// <summary>InputBindings.Resolve(TickInput) (public): the control tick's keys.</summary>
@@ -44,18 +42,16 @@ public static class Access
         var missing = new List<string>();
         var game = typeof(WorldSession).Assembly;
         GameHost = game.GetType("Meitou.Game.GameHost")!;
-        var loop = game.GetType("Meitou.Game.Host.GameLoop");
+        CameraSync = game.GetType("Meitou.Game.Host.CameraSync");
         var player = game.GetType("Meitou.Game.PlayerInterface");
         var hotkeys = game.GetType("Meitou.Game.Ui.GameHotkeys");
         if (GameHost is null) missing.Add("type Meitou.Game.GameHost");
-        if (loop is null) missing.Add("type Meitou.Game.Host.GameLoop");
         if (player is null) missing.Add("type Meitou.Game.PlayerInterface");
         if (hotkeys is null) missing.Add("type Meitou.Game.Ui.GameHotkeys");
         if (missing.Count > 0) return missing;
 
         // Meitou 0.26.3-nightly.20261205.2 moved ApplyCamera to the CameraSync in host.CameraSync: found by shape, on either layout.
         ApplyCamera = Need(PzaHostShape.Find(GameHost!, "ApplyCamera", [typeof(CameraState)], out _), "GameHost.ApplyCamera(CameraState) (or the camera sync's)", missing);
-        PlaceSceneCameras = Need(AccessTools.Method(loop, "PlaceSceneCameras", Type.EmptyTypes), "GameLoop.PlaceSceneCameras()", missing);
         StrategyUpdate = Need(AccessTools.Method(typeof(StrategyCamera), "Update", [typeof(float), typeof(ActionState)]), "StrategyCamera.Update(float, ActionState)", missing);
         Resolve = Need(AccessTools.Method(typeof(InputBindings), "Resolve", [typeof(TickInput)]), "InputBindings.Resolve(TickInput)", missing);
         HotkeyKey = Need(AccessTools.Method(hotkeys!, "Key", [typeof(Key), typeof(bool)]), "GameHotkeys.Key(Key, bool)", missing);
@@ -96,15 +92,17 @@ public static class Access
 
     /// <summary>The strategy camera placed at a boom length (its pivot, heading and tilt kept): Meitou's StrategyCamera.Place, whichever shape
     /// this Meitou has. False when it has neither (logged once at start).</summary>
-    public static bool PlaceStrategy(StrategyCamera strat, System.Numerics.Vector2 pivot, float yaw, float pitch, float distance)
+    public static bool PlaceStrategy(StrategyCamera strat, System.Numerics.Vector2 pivot, float yaw, float pitch, float distance, float? height = null)
     {
         try
         {
             if (s_place4 is not null) { s_place4.Invoke(strat, [pivot, yaw, pitch, distance]); return true; }
             if (s_place5 is not null)
             {
-                float? height = s_pivot?.GetValue(strat) is System.Numerics.Vector3 p && float.IsFinite(p.Y) ? p.Y : null;
-                s_place5.Invoke(strat, [pivot, yaw, pitch, distance, height]);
+                float? h = height is { } hv && float.IsFinite(hv)
+                    ? hv
+                    : s_pivot?.GetValue(strat) is System.Numerics.Vector3 p && float.IsFinite(p.Y) ? p.Y : null;
+                s_place5.Invoke(strat, [pivot, yaw, pitch, distance, h]);
                 return true;
             }
         }
@@ -132,8 +130,7 @@ public static class Access
 
     public static bool HasNotice => s_notice is not null;
 
-    /// <summary>0.4.0: GameHost.NpcRange (private float): the character draw distance, the renderer's slider or settings.cfg's npc range (Meitou
-    /// 0.20.1 - 0.22: characters are drawn only within it of the camera's eye). Optional: without it the long-lens guard stays off (logged).</summary>
+    /// <summary>CameraSync.NpcRange / GameHost.NpcRange (private float): the character draw distance. Optional.</summary>
     static PropertyInfo? s_npcRange;
     static MemberInfo? s_npcRangeVia;
     static bool s_npcLooked;
@@ -183,58 +180,14 @@ public static class Access
         catch { return null; }
     }
 
-    #region Depth of field and Photo Mode (optional, 0.6.0)
+    #region Depth of field and Photo Mode (0.8.8: public ICameraModifier)
 
-    // GameHost.WorldOptions (internal) .Post (PostOptions) .PhotoDepthOfField (bool?): the switch Photo Mode turns depth of field on with; the
-    // world frame copies the drawn camera's FocusDistance / Aperture into the pass every frame (GameHost.ApplyCamera sets both back to null each
-    // frame, so a shot only sets them while it draws). PhotoMode (internal): Enter() saves the drawn lens in _fieldOfView and Leave() puts it back.
-    // Meitou 0.20.1 - 0.22.1 have all of them; a miss only turns that feature off, with a line.
-    static FieldInfo? s_worldOptions, s_post, s_photoDof, s_photoFov, s_cinematicView;
-    /// <summary>PhotoMode.Enter() (internal), or null.</summary>
-    public static MethodInfo? PhotoEnter;
+    // 0.8.0: DoF (CinematicView / FocusDistance / Aperture) and Photo Mode handover (OnPhotoModeChanged + scoped FieldOfViewOverride)
+    // are provided natively by Meitou 0.33+'s ModContext.AddCameraModifier(ICameraModifier) with zero reflection.
+    public static List<string> ResolveOptional() =>
+        ["camera modifier: public ICameraModifier (CinematicView DoF, Photo Mode handover, automatic FOV restore)"];
 
-    public static List<string> ResolveOptional()
-    {
-        var lines = new List<string>();
-        var game = typeof(WorldSession).Assembly;
-        s_worldOptions = AccessTools.Field(GameHost, "WorldOptions");
-        s_post = s_worldOptions is null ? null : AccessTools.Field(s_worldOptions.FieldType, "Post");
-        s_photoDof = s_post is null || s_post.FieldType.IsValueType ? null : AccessTools.Field(s_post.FieldType, "PhotoDepthOfField");
-        if (s_photoDof is not null && s_photoDof.FieldType != typeof(bool?)) s_photoDof = null;
-        // the renderer runs its camera effects (depth of field) only for the cinematic cameras: PostOptions.CinematicView, set by GameLoop.MoveCamera
-        // each frame before PlaceSceneCameras (headless 2026-11-20: without it the shots' focus drew nothing, Photo Mode's did)
-        s_cinematicView = s_post is null ? null : AccessTools.Field(s_post.FieldType, "CinematicView");
-        if (s_cinematicView is null || s_cinematicView.FieldType != typeof(bool)) s_photoDof = null;
-        lines.Add(s_photoDof is null ? "shot focus off: GameHost.WorldOptions.Post.PhotoDepthOfField not found" : "shot focus: the depth-of-field switch found");
-        var photo = game.GetType("Meitou.Game.Host.Photo.PhotoMode");
-        PhotoEnter = photo is null ? null : AccessTools.Method(photo, "Enter", Type.EmptyTypes);
-        s_photoFov = photo is null ? null : AccessTools.Field(photo, "_fieldOfView");
-        if (s_photoFov is not null && s_photoFov.FieldType != typeof(float)) s_photoFov = null;
-        if (PhotoEnter is null || PhotoEnter.ReturnType != typeof(bool) || s_photoFov is null) PhotoEnter = null;
-        lines.Add(PhotoEnter is null ? "Photo Mode handover off: PhotoMode.Enter / _fieldOfView not found" : "Photo Mode handover: PhotoMode.Enter found");
-        return lines;
-    }
-
-    public static bool HasDof => s_photoDof is not null;
-
-    static object? PostOf(object host) => s_post!.GetValue(s_worldOptions!.GetValue(host));
-
-    public static bool? PhotoDof(object host) => PostOf(host) is { } p ? (bool?)s_photoDof!.GetValue(p) : null;
-
-    public static void SetPhotoDof(object host, bool? value)
-    {
-        if (PostOf(host) is { } p) s_photoDof!.SetValue(p, value);
-    }
-
-    /// <summary>This frame is a cinematic camera's (the shot's): the renderer may run its camera effects. Meitou sets the flag again next frame.</summary>
-    public static void SetCinematicView(object host)
-    {
-        if (PostOf(host) is { } p) s_cinematicView!.SetValue(p, true);
-    }
-
-    /// <summary>The lens Photo Mode puts back when it is left.</summary>
-    public static void SetPhotoReturnLens(object photo, float fov) => s_photoFov?.SetValue(photo, fov);
-    public static float? PhotoReturnLens(object photo) => s_photoFov?.GetValue(photo) as float?;
+    public static bool HasDof => true;
 
     #endregion
 

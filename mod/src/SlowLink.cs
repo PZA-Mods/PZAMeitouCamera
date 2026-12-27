@@ -103,7 +103,7 @@ public static class SlowLink
 
     /// <summary>PZA's SlowMo's kill cam as its settings stand: on, kills / knockouts / limbs / own characters, seconds. Null without PZA's
     /// SlowMo or when its settings can't be read (then "Kill cam shots" does nothing).</summary>
-    public static (bool On, bool Kills, bool Knockouts, bool Limbs, bool Own, double Seconds)? KillCam()
+    public static (bool On, bool Kills, bool Knockouts, bool Limbs, bool Own, double Seconds, double Cooldown)? KillCam()
     {
         if (!Available || s_settings?.GetValue(null) is not { } st) return null;
         try
@@ -112,7 +112,8 @@ public static class SlowLink
             bool B(string n, bool d) => t.GetProperty(n)?.GetValue(st) is bool b ? b : d;
             double sec = t.GetProperty("KillCamSeconds")?.GetValue(st) is double d ? d : 1.0;
             if (t.GetProperty("KillCam") is null) return null;
-            return (B("KillCam", false), B("KillCamKills", true), B("KillCamKnockouts", true), B("KillCamLimbs", true), B("KillCamOwn", false), sec);
+            return (B("KillCam", false), B("KillCamKills", true), B("KillCamKnockouts", true), B("KillCamLimbs", true), B("KillCamOwn", false), sec,
+                t.GetProperty("KillCamCooldown")?.GetValue(st) is double cd ? cd : KillWindow.DefaultCooldown);
         }
         catch (Exception e) { Log.Exception("PZA's SlowMo kill cam settings", e); return null; }
     }

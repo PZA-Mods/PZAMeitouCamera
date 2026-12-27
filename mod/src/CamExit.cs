@@ -35,7 +35,8 @@ public static class CamExit
         if (!Shots.Skippable || PzaUi.Typing) return;
         if (input.WasPressed(MouseButton.Right)) Leave("right click");
         else if (input.WasPressed(Key.Escape)) Leave("Esc");
-        else if (fresh) Leave("walking key");
+        // 0.8.7: not for a kill cam shot (a couple of seconds in a fight fought with the walking keys): only Esc, a right click and the pad's buttons
+        else if (fresh && Shots.Caller != Shots.KillCamCaller) Leave("walking key");
     }
 
     // ---- the controller (XInput, Windows only) ----
@@ -59,7 +60,7 @@ public static class CamExit
             {
                 if (XInputGetState(i, out var s) != 0) continue;
                 buttons |= s.Buttons;
-                pushed |= ExitCore.Pushed(s.LX, s.LY) || ExitCore.Pushed(s.RX, s.RY);
+                pushed |= Shots.Caller != Shots.KillCamCaller && (ExitCore.Pushed(s.LX, s.LY) || ExitCore.Pushed(s.RX, s.RY));
             }
             if (ExitCore.Pad(ref s_pad, true, buttons, pushed) is { } why) Leave(why);
         }

@@ -27,7 +27,7 @@ public readonly record struct Pose(Vector3 Target, float Yaw, float Pitch, float
 
 /// <summary>What a shot is about: feet positions, the attacker's facing, a bolt in flight (ranged), the other characters near (feet).</summary>
 public readonly record struct ShotScene(Vector3 Attacker, Vector3 Victim, Vector3? Bolt = null, Vector3 BoltDir = default, bool Ranged = false,
-    bool VictimDown = false);
+    bool VictimDown = false, bool RideBolt = false);
 
 /// <summary>The picker's answer. Kind None = nothing clear: leave the player's camera alone.</summary>
 public readonly record struct ShotPick(ShotKind Kind, int Side, Pose Pose, int Tried, string Why);
@@ -210,7 +210,10 @@ public static class ShotCore
             if (dx * dx + dz * dz < GearRadius * GearRadius && eye.Y > c.Y - 1 && eye.Y < c.Y + H + 3) return "inside a character";
         }
         bool needsAttacker = kind is not (ShotKind.ImpactClose or ShotKind.BoltFollow);
-        if (!Sees(eye, Subject(s.Victim, s.VictimDown), ground, clear)) return "the target is hidden";
+        // 0.9.0: the Bolt cam rides the bolt to the target, so it needs to see the bolt, not yet the target (a low rise used to refuse the ride).
+        // Everybody else's bolt shots (a called-shot mod's) keep the old rule.
+        bool ride = s.RideBolt && kind == ShotKind.BoltFollow && s.Bolt is not null;
+        if (!ride && !Sees(eye, Subject(s.Victim, s.VictimDown), ground, clear)) return "the target is hidden";
         if (needsAttacker && !Sees(eye, Chest(s.Attacker), ground, clear)) return "the attacker is hidden";
         if (kind == ShotKind.BoltFollow && s.Bolt is { } b && !Sees(eye, b, ground, clear)) return "the bolt is hidden";
         return null;

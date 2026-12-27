@@ -27,6 +27,7 @@ public sealed class CameraMod : IMod
         foreach (var line in Strings.Init(context.Folder, Loc.Language?.Code ?? "en", Driver.Settings.Language)) Log.Line(line);
 
         if (!Start(context.Harmony)) return;
+        context.AddCameraModifier(new KitCameraModifier());
         PZA.MeitouUi.PzaUi.Log = s => Log.Line(s);
         PZA.MeitouUi.PzaUi.EachFrame = CamWindow.EachFrame;
         CamWindow.Setup();
@@ -35,6 +36,7 @@ public sealed class CameraMod : IMod
         // 0.5.0: the shots watch landed hits (the running shot's impact; the kill cam shots)
         context.AddSystem("pza.camera.shotwatch", _ => new ShotWatch(), SystemAnchor.End);
         Log.Line($"called-shot shots {(Driver.Settings.Shots ? "on" : "off")} (CameraApi version {CameraApi.Version}); kill cam shots {(Driver.Settings.KillCamShots ? "on" : "off")}");
+        Log.Line(BoltWatch.Install(context.Harmony));
         KitConsole.Version = version;
         Log.Line(KitConsole.Register(context));
         context.AddDebugCommand("PZA's Camera: next camera", _ => Driver.DebugNext());
@@ -55,11 +57,6 @@ public sealed class CameraMod : IMod
         {
             foreach (var line in Access.ResolveOptional()) Log.Line(line);
             foreach (var line in Patches.Apply(harmony)) Log.Line(line);
-            if (Access.HasDof)
-            {
-                Shots.Dof = (() => Driver.Host is { } h ? Access.PhotoDof(h) : null, v => { if (Driver.Host is { } h) Access.SetPhotoDof(h, v); });
-                Shots.CinematicView = () => { if (Driver.Host is { } h) Access.SetCinematicView(h); };
-            }
             return true;
         }
         catch (Exception e)
