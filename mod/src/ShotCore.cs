@@ -254,6 +254,7 @@ public static class ShotCore
         // 0.6.1 (the user's first play: the close-ups flipped left / right shot after shot): the side of the last shot of the same fight first
         int first = keepSide != 0 ? Math.Sign(keepSide) : rng.Next(2) == 0 ? 1 : -1;
         foreach (var k in Order(want, s, avoid, rng))
+        {
             foreach (int side in new[] { first, -first })
             {
                 if (PlaceLifted(k, side, s, gameFov, ground) is not { } p) continue;
@@ -262,6 +263,17 @@ public static class ShotCore
                 if (no is null) return new ShotPick(k, side, p, tried, why);
                 if (why.Length < 400) why += $"{k}{(side > 0 ? "+" : "-")}: {no}; ";
             }
+            // SIGGRAPH 2015 Toric Space fallback for two-shots: when the two fixed Frame positions are occluded,
+            // slide continuously along the inscribed-angle manifold to keep both fighters framed on the rule-of-thirds before falling back to Overview.
+            if (k == ShotKind.Frame)
+                foreach (int side in new[] { first, -first })
+                    foreach (var tp in ToricFraming.Candidates(s, side, gameFov, ground))
+                    {
+                        tried++;
+                        if (Blocked(k, tp, s, ground, others, clear) is null)
+                            return new ShotPick(k, side, tp, tried, why);
+                    }
+        }
         return new ShotPick(ShotKind.None, 0, default, tried, why);
     }
 

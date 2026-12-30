@@ -22,9 +22,7 @@ public static class Patches
             lines.Add("patched StrategyCamera.Update postfix (the rig's yaw: turning and settling cameras)");
             // First: PZA's WASD Control clears the walking actions in its own Resolve postfix; this one only reads, so it goes before it
             h.Patch(Access.Resolve, postfix: new HarmonyMethod(AccessTools.Method(typeof(Patches), nameof(ResolvePostfix))) { priority = Priority.First });
-            lines.Add("patched InputBindings.Resolve postfix (Shift+K, Shift+J)");
-            h.Patch(Access.HotkeyKey, prefix: Hook(nameof(HotkeyPrefix)));
-            lines.Add("patched GameHotkeys.Key prefix (Shift+K / Shift+J no longer also put down / rescue)");
+            lines.Add("patched InputBindings.Resolve postfix (mouse-wheel extra zoom, shot exit)");
         }
         catch
         {
@@ -77,21 +75,5 @@ public static class Patches
             return false;
         }
         catch (Exception e) { Log.Exception("UiKey prefix", e); return true; }
-    }
-
-    /// <summary>false = skip the game's handler: only for K / J with Shift held (plain K / J stay Meitou's Put down / Rescue).</summary>
-    static bool HotkeyPrefix(Key key, bool shift)
-    {
-        try
-        {
-            if (!Driver.OwnsKey(key, shift)) return true;
-            Counters.Add("hotkey.blocked_shift_" + key);
-            return false;
-        }
-        catch (Exception e)
-        {
-            Log.Exception("GameHotkeys prefix", e);
-            return true;
-        }
     }
 }

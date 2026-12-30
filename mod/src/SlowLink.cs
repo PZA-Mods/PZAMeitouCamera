@@ -17,6 +17,7 @@ public static class SlowLink
     public const string Holder = "pza.camera.shot";
 
     static MethodInfo? s_hold, s_release, s_endKillCam;
+    static PropertyInfo? s_heldProp, s_onProp;
     static FieldInfo? s_settings;
     static long s_lastLook;
     static bool s_logged;
@@ -37,7 +38,7 @@ public static class SlowLink
     }
 
     /// <summary>Forgets what was found (the offline check).</summary>
-    public static void Reset() { s_hold = s_release = s_endKillCam = null; s_settings = null; s_lastLook = 0; s_logged = false; s_held = double.NaN; }
+    public static void Reset() { s_hold = s_release = s_endKillCam = null; s_heldProp = s_onProp = null; s_settings = null; s_lastLook = 0; s_logged = false; s_held = double.NaN; }
 
     static void Find()
     {
@@ -61,6 +62,8 @@ public static class SlowLink
         if (!ok) return;
         (s_hold, s_release) = (hold, release);
         s_endKillCam = api.GetMethod("EndKillCam", BindingFlags.Public | BindingFlags.Static, Type.EmptyTypes);   // 0.5.7+; older: none
+        s_heldProp = api.GetProperty("Held", BindingFlags.Public | BindingFlags.Static);
+        s_onProp = api.GetProperty("On", BindingFlags.Public | BindingFlags.Static);
         s_settings = driver?.GetField("Settings", BindingFlags.Public | BindingFlags.Static);
     }
 
@@ -100,6 +103,23 @@ public static class SlowLink
 
     /// <summary>The speed held now (NaN = none).</summary>
     public static double Held => s_held;
+
+    /// <summary>True while PZA's SlowMo is slowing time (a hold such as its kill cam, or the player's own slow motion), so its own audio
+    /// modulation is already running and CinemaGrade yields instead of double-muffling.</summary>
+    public static bool Slowing
+    {
+        get
+        {
+            if (!Available) return false;
+            try
+            {
+                if (s_heldProp?.GetValue(null) is true) return true;
+                if (s_onProp?.GetValue(null) is true) return true;
+            }
+            catch { }
+            return false;
+        }
+    }
 
     /// <summary>PZA's SlowMo's kill cam as its settings stand: on, kills / knockouts / limbs / own characters, seconds. Null without PZA's
     /// SlowMo or when its settings can't be read (then "Kill cam shots" does nothing).</summary>

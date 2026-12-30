@@ -20,9 +20,11 @@ public static class LooksLink
 
     static Type? s_api;
     static PropertyInfo? s_current, s_names, s_fish;
-    static MethodInfo? s_set, s_fishSet;
+    static MethodInfo? s_set, s_fishSet, s_hold, s_release;
     /// <summary>0.4.1: PZA's Looks 0.3.0's LooksApi version 2 adds the fisheye (FisheyeNames, Fisheye, SetFisheye).</summary>
     public const int FisheyeVersion = 2;
+    /// <summary>0.13.2: PZA's Post-FX 0.9.3's LooksApi version 9 adds transient Hold/Release without saving player settings.</summary>
+    public const int HoldVersion = 9;
     public const string FisheyeOn = "PZA Fisheye";
     static long s_lastLook;
     static bool s_logged;
@@ -42,7 +44,7 @@ public static class LooksLink
     }
 
     /// <summary>Forgets what was found (the offline check, between "missing" and "loaded").</summary>
-    public static void Reset() { s_api = null; s_current = s_names = s_fish = null; s_set = s_fishSet = null; s_lastLook = 0; s_logged = false; }
+    public static void Reset() { s_api = null; s_current = s_names = s_fish = null; s_set = s_fishSet = s_hold = s_release = null; s_lastLook = 0; s_logged = false; }
 
     static void Find()
     {
@@ -72,6 +74,12 @@ public static class LooksLink
             var fishSet = t.GetMethod("SetFisheye", BindingFlags.Public | BindingFlags.Static, [typeof(string)]);
             if (fish?.PropertyType == typeof(string) && fishSet?.ReturnType == typeof(bool)) (s_fish, s_fishSet) = (fish, fishSet);
             Log.Line(s_fish is null ? "PZA's Looks' LooksApi 2 lacks Fisheye / SetFisheye: the Fisheye button stays disabled" : "PZA's Looks has the fisheye: the Fisheye button works");
+        }
+        if (version >= HoldVersion)
+        {
+            var hold = t.GetMethod("Hold", BindingFlags.Public | BindingFlags.Static, [typeof(string), typeof(string), typeof(string)]);
+            var release = t.GetMethod("Release", BindingFlags.Public | BindingFlags.Static, [typeof(string)]);
+            if (hold?.ReturnType == typeof(bool) && release is not null) (s_hold, s_release) = (hold, release);
         }
     }
 
@@ -126,5 +134,33 @@ public static class LooksLink
             return ok;
         }
         catch (Exception e) { Log.Exception("LooksApi.SetTiltShift", e); return false; }
+    }
+
+    /// <summary>0.13.3: PZA's Post-FX 0.9.3+ (LooksApi v9+) is loaded and supports transient Hold/Release.</summary>
+    public static bool CanHold => Available && s_hold is not null && s_release is not null;
+
+    /// <summary>0.13.2 (LooksApi v9+): Holds a transient Post-FX override without writing the player's saved settings.</summary>
+    public static bool Hold(string holder, string key, string name)
+    {
+        if (!Available || s_hold is null) return false;
+        try
+        {
+            bool ok = s_hold.Invoke(null, [holder, key, name]) is true;
+            if (ok) Counters.Add("looks.hold");
+            return ok;
+        }
+        catch (Exception e) { Log.Exception("LooksApi.Hold", e); return false; }
+    }
+
+    /// <summary>0.13.2 (LooksApi v9+): Releases all transient Post-FX overrides held by <paramref name="holder"/>.</summary>
+    public static void Release(string holder)
+    {
+        if (!Available || s_release is null) return;
+        try
+        {
+            s_release.Invoke(null, [holder]);
+            Counters.Add("looks.release");
+        }
+        catch (Exception e) { Log.Exception("LooksApi.Release", e); }
     }
 }

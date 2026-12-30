@@ -109,6 +109,20 @@ public static class CameraApi
         Counters.Add("api.announce");
     }
 
+    /// <summary>0.13.0 (still contract version 1: an addition): a riding mod tells the Filmer camera what its riders do. Hand it over once;
+    /// <paramref name="ask"/> is called once a drawn frame (host thread) while Filmer films, with the character, and answers null when that one
+    /// does not ride, else twelve numbers: 0-2 where they are drawn (world units), 3-5 their velocity (units per second), 6 what they do (0 ride,
+    /// 1 air, 2 grab, 3 grind, 4 down after a fall), 7 a count that goes up at each landing, 8 that landing's speed into the ground (m/s), 9 whether a
+    /// kite is out (0 or 1), 10-11 spare (0). Null instead of a function: no more.</summary>
+    public static void Rider(string caller, Func<CharacterId, float[]?>? ask)
+    {
+        if (string.IsNullOrWhiteSpace(caller)) return;
+        if (ask is null) { Driver.Riders.TryRemove(caller, out _); return; }
+        Driver.Riders[caller] = ask;
+        Counters.Add("api.rider");
+        Log.Line($"a riding mod is here ({caller}): Filmer knows its jumps, grinds and falls");
+    }
+
     static bool Ask(string caller, Func<bool> start)
     {
         if (string.IsNullOrWhiteSpace(caller)) return false;

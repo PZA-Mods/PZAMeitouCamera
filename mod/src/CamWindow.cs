@@ -42,7 +42,7 @@ public static class CamWindow
         var cams = new List<string>();
         var all = Enum.GetValues<Cam>();
         for (int i = 0; i < all.Length; i++)
-            cams.Add(L.Button("Cam_" + all[i], i % 2 == 0 ? 0.03 : 0.515, 0.02 + (i / 2) * 0.095, 0.455, 0.083));
+            cams.Add(L.Button("Cam_" + all[i], i % 2 == 0 ? 0.03 : 0.515, 0.02 + (i / 2) * 0.083, 0.455, 0.073));
         for (int i = 0; i < Extras.Length; i++)
             cams.Add(L.Button("Tog_" + Extras[i], 0.03 + i * 0.3175, 0.685, 0.305, 0.072));
         cams.Add(L.Button("Capture", 0.03, 0.77, 0.94, 0.072));
@@ -86,6 +86,7 @@ public static class CamWindow
         view.Add(L.Button("Look", 0.03, 0.69, 0.455, 0.075));
         view.Add(L.Button("Fish", 0.515, 0.69, 0.455, 0.075));   // 0.4.1: the plugin's Fisheye button
         view.Add(L.Button("Tog_CinematicZoomLock", 0.03, 0.79, 0.94, 0.075));   // 0.4.0
+        view.Add(L.Button("FarZoom", 0.03, 0.885, 0.94, 0.075));   // 0.12.0
 
         // 0.5.0: SHOTS - called-shot shots (CameraApi), the kill cam shots, a preview, and the shots' speeds and lengths. 0.6.0 (the user,
         // 2026-11-21): only what the player's mods can use: no tab without PZA's SlowMo or a called-shot mod, the kill cam and time rows only
@@ -267,6 +268,9 @@ public static class CamWindow
             PzaWindow.Tooltip(b, n, Strings.T("tip." + key));
             names.Add(n);
         }
+        b.Text["FarZoom"] = Strings.T(Driver.FarOn ? "far.on" : "far.off");
+        PzaWindow.Tooltip(b, "FarZoom", Strings.T("tip.far"));
+        names.Add("FarZoom");
         b.Text["Look"] = Strings.T(Driver.LookOn ? "look.on" : "look.off");
         PzaWindow.Tooltip(b, "Look", Strings.T(ts is null ? "ts.missing" : "tip.look"));
         if (ts is not null || Driver.LookOn) names.Add("Look");
@@ -277,7 +281,7 @@ public static class CamWindow
             if (Driver.Settings.Shots) names.Add("ShotPreview");
         }
         string? fish = LooksLink.Fisheye;
-        b.Text["Fish"] = Strings.T(fish is not null && fish != "Off" ? "fish.on" : "fish.off");
+        b.Text["Fish"] = Strings.T(Driver.FishOn || (fish is not null && fish != "Off") ? "fish.on" : "fish.off");
         PzaWindow.Tooltip(b, "Fish", Strings.T(fish is null ? "fish.missing" : "tip.fish"));
         if (fish is not null) names.Add("Fish");
         foreach (var r in Rows.All.Concat(Rows.View).Concat(ShotRows))
@@ -295,7 +299,7 @@ public static class CamWindow
         names.Add("ResetAll");
         b.Text["ResetAll"] = Strings.T("btn.resetall");
         PzaWindow.Enable(b, [.. names]);
-        Window.Paragraphs(b, "lstHelp", string.Join("\n\n", Enumerable.Range(1, 16).Select(i => Strings.T("help." + i))));
+        Window.Paragraphs(b, "lstHelp", string.Join("\n\n", Enumerable.Range(1, 17).Select(i => Strings.T("help." + i))));
     }
 
     static void OnEvent(MyGuiEvent e)
@@ -313,6 +317,7 @@ public static class CamWindow
             case "ZsFar": Driver.Queue(() => Driver.SaveStop(2, "window Far"), "window " + a); break;
             case "ZsReset": Driver.Queue(() => Driver.SaveStop(-1, "window Reset stops"), "window " + a); break;
             case "Look": Driver.Queue(() => Driver.ToggleLook("window"), "window " + a); break;
+            case "FarZoom": Driver.Queue(() => Driver.ToggleFar("window"), "window " + a); break;
             case "ShotPreview": Driver.Queue(() => Shots.Preview("window"), "window " + a); break;
             case "Fish": Driver.Queue(() => Driver.ToggleFisheye("window"), "window " + a); break;
             case "Ts":

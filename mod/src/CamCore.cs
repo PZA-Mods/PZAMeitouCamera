@@ -7,7 +7,7 @@
 namespace PZA.Camera.Meitou;
 
 /// <summary>The cameras, in the menu's order (the plugin's).</summary>
-public enum Cam { Off, Free, Diorama, DioramaLow, Isometric, PixelIsometric, TopDown, SideView, Profile, HipLevel, Turntable, Chase, BirdsEye, Cinematic }
+public enum Cam { Off, Free, Diorama, DioramaLow, Isometric, PixelIsometric, TopDown, SideView, Profile, HipLevel, Turntable, Chase, BirdsEye, Filmer, Cinematic }
 
 public static class CamCore
 {
@@ -173,7 +173,7 @@ public static class CamCore
 
     /// <summary>Cinematic's playlist: every camera but Off, Free, Cinematic itself, Bird's Eye (0.7.0: it flies on its own), (unless asked) Hip level and (when hidden) the long-lens ones.</summary>
     public static Cam[] Playlist(bool hipLevel, bool longLens = true) =>
-        [.. Enum.GetValues<Cam>().Where(c => c is not (Cam.Off or Cam.Free or Cam.Cinematic or Cam.BirdsEye) && (hipLevel || c != Cam.HipLevel) && (longLens || !Hideable(c)))];
+        [.. Enum.GetValues<Cam>().Where(c => c is not (Cam.Off or Cam.Free or Cam.Cinematic or Cam.BirdsEye or Cam.Filmer) && (hipLevel || c != Cam.HipLevel) && (longLens || !Hideable(c)))];
 
     /// <summary>The camera after <paramref name="c"/> in Cinematic's playlist.</summary>
     public static Cam NextInPlaylist(Cam c, bool hipLevel, bool longLens = true)

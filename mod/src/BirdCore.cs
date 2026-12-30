@@ -238,6 +238,36 @@ public static class BirdCore
         return said;
     }
 
+    /// <summary>0.11.0 Predictive Drone Lookahead (SIGGRAPH MPC-inspired): samples terrain along the next 2 s of flight
+    /// so Bird's Eye anticipates rising hills and ridges and arcs smoothly over them BEFORE they hide the subject.</summary>
+    public static (float MaxFloorAhead, bool RidgeAhead) Lookahead(Vector3 pos, Vector3 dir, float speed, Vector3 subject, Func<float, float, float>? ground)
+    {
+        float floorNow = Floor(pos, subject, ground);
+        if (ground is null || !Finite(pos) || !Finite(dir) || !Finite(subject)) return (floorNow, false);
+        float maxFloor = floorNow;
+        bool ridgeAhead = false;
+        float spd = float.IsFinite(speed) ? Math.Clamp(speed, 10f, 160f) : 40f;
+        var flatDir = Flat(dir);
+        if (flatDir.LengthSquared() < 1e-6f) return (floorNow, false);
+        flatDir = Vector3.Normalize(flatDir);
+        var chest = subject + new Vector3(0f, 12f, 0f);
+
+        for (int i = 1; i <= 4; i++)
+        {
+            float t = i * 0.5f;   // 0.5, 1.0, 1.5, 2.0 s horizon
+            var ahead = pos + flatDir * (spd * t);
+            float g = ground(ahead.X, ahead.Z);
+            if (float.IsFinite(g) && g > maxFloor) maxFloor = g;
+
+            // Check midpoint between future eye and subject chest for an upcoming ridge occlusion
+            var mid = (ahead + chest) * 0.5f;
+            float gm = ground(mid.X, mid.Z);
+            float lineY = (MathF.Max(pos.Y, maxFloor + 20f) + chest.Y) * 0.5f;
+            if (float.IsFinite(gm) && gm + 4f > lineY) ridgeAhead = true;
+        }
+        return (maxFloor, ridgeAhead);
+    }
+
     /// <summary>The look eased onto the subject's chest, its turning capped (no whip-pans).</summary>
     public static Vector3 LookStep(Vector3 look, Vector3 eye, Vector3 subject, double dt, BirdPreset p)
     {
@@ -412,11 +442,13 @@ public static class BirdCore
 
     static void Fly(ref BirdState b, double dt) => b.Pos += b.Dir * (float)(b.Speed * dt);
 
-    /// <summary>The height: eased toward its share of the ceiling band over the terrain under the eye (the top when the subject is hidden).</summary>
+    /// <summary>The height: eased toward its share of the ceiling band over the terrain under the eye — plus 0.11.0 predictive
+    /// lookahead so the bird smoothly climbs ahead of rising hills and ridges before they block the view.</summary>
     static void Climb(ref BirdState b, double dt, Vector3 subject, Func<float, float, float>? ground, bool blocked, BirdPreset p)
     {
-        float floor = Floor(b.Pos, subject, ground);
-        double share = blocked ? 1 : b.HeightShare;
+        var (maxAhead, ridgeAhead) = Lookahead(b.Pos, b.Dir, b.Speed, subject, ground);
+        float floor = MathF.Max(Floor(b.Pos, subject, ground), maxAhead);
+        double share = blocked ? 1 : ridgeAhead ? Math.Max(b.HeightShare, 0.85) : b.HeightShare;
         double want = floor + p.CeilMin + share * (p.CeilMax - p.CeilMin);
         double climb = Math.Clamp((want - b.Pos.Y) * 1.5, -p.ClimbRate, p.ClimbRate) * dt;
         b.Pos.Y += (float)climb;

@@ -87,7 +87,8 @@ public static class Driver
     static KeepView.State s_kv = KeepView.State.Home;
     static double s_kvShownExtra, s_kvShownZoom = 1, s_kvClock;
     static bool s_kvSaid;
-    static bool s_lookOn;
+    const string DioramaHolder = "pza.camera.diorama", FisheyeHolder = "pza.camera.fisheye";
+    static bool s_lookOn, s_lookHeld, s_fishOn, s_fishHeld;
     static string s_lookPrevTs = "Off";
 
     /// <summary>The ground (or sea, or a building floor) height under a point: the session rig's GroundAt, set each frame (the offline check sets
@@ -97,6 +98,8 @@ public static class Driver
     public static double SideOffsetDeg;
     /// <summary>The Diorama look is on (Diorama camera + PZA's Looks' Diorama tilt-shift; the plugin's v0.18.0 button).</summary>
     public static bool LookOn => s_lookOn;
+    /// <summary>0.13.3: The Fisheye toggle is on (transient LooksApi.Hold on Post-FX 0.9.3+, or SetFisheye on older Post-FX).</summary>
+    public static bool FishOn => s_fishOn;
 
     /// <summary>The camera drawn: Cinematic's current one, else the one picked.</summary>
     public static Cam Effective => Current == Cam.Cinematic ? s_cine : Current;
@@ -157,6 +160,7 @@ public static class Driver
             return;
         }
         if (c == Current && c != Cam.Off) c = Cam.Off;
+        if (c is Cam.BirdsEye or Cam.Filmer or Cam.Cinematic) EndFar("camera " + c);
         var was = Current;
         Current = c;
         if (c == Cam.Cinematic)
@@ -168,6 +172,7 @@ public static class Driver
         if (c == Cam.SideView) LineUpSide();
         s_bird.Ready = false;   // 0.7.0: a new bird starts from the camera as it is
         BirdYaw = float.NaN;
+        s_film.Ready = false;
         if (s_lookOn && c != Cam.Diorama) EndLook("another camera picked");
         Counters.Add("pick." + c);
         if (c != Cam.Off && Access.WasdViewOn()) Access.AskWasdNormalView(from);
@@ -205,36 +210,58 @@ public static class Driver
     }
 
     /// <summary>The Diorama look (the plugin's v0.18.0 button): Diorama + PZA's Looks' Diorama tilt-shift; off puts the old tilt-shift back.
-    /// The plugin's toy colour has no PZA's Looks counterpart yet.</summary>
+    /// 0.13.3: on Post-FX 0.9.3+ (LooksApi v9+), uses transient Hold/Release so the player's saved Tilt-Shift setting is never overwritten.</summary>
     public static void ToggleLook(string from)
     {
         if (s_lookOn) { EndLook(from); if (Current == Cam.Diorama) Pick(Cam.Off, from); return; }
         if (LooksLink.Current is not { } ts) { Counters.Add("look.no_looks"); Log.Line("Diorama look: needs PZA's Looks (" + from + ")"); return; }
         s_lookPrevTs = ts;
-        if (!LooksLink.Set("PZA Diorama", from + ", Diorama look")) return;
+        if (LooksLink.CanHold)
+        {
+            if (!LooksLink.Hold(DioramaHolder, "TiltShift", "PZA Diorama")) return;
+            s_lookHeld = true;
+        }
+        else
+        {
+            if (!LooksLink.Set("PZA Diorama", from + ", Diorama look")) return;
+            s_lookHeld = false;
+        }
         s_lookOn = true;
         if (Current != Cam.Diorama) Pick(Cam.Diorama, from + ", Diorama look");
         Counters.Add("look.on");
-        Log.Line($"Diorama look on ({from}; tilt-shift was {s_lookPrevTs})");
+        Log.Line($"Diorama look on ({from}; {(s_lookHeld ? "transient hold" : $"tilt-shift was {s_lookPrevTs}")})");
     }
 
     static bool s_fishPrevWide;
 
     /// <summary>0.4.1, the plugin's Fisheye button (v0.14.0): PZA's Looks' fisheye on together with the 0.5x lens (its lens is the chain's own,
-    /// so the 0.5x lens widens it as on Kenshi); with the camera Off that picks Free. Off: the fisheye off and the 0.5x lens back as it was.</summary>
+    /// so the 0.5x lens widens it as on Kenshi); with the camera Off that picks Free. Off: the fisheye off and the 0.5x lens back as it was.
+    /// 0.13.3: on Post-FX 0.9.3+ (LooksApi v9+), uses transient Hold/Release so the player's saved Fisheye setting is never overwritten.</summary>
     public static void ToggleFisheye(string from)
     {
         if (LooksLink.Fisheye is not { } now) { Counters.Add("fisheye.no_looks"); Log.Line("Fisheye: needs PZA's Looks 0.3.0 or newer (" + from + ")"); return; }
-        if (now == "Off")
+        if (!s_fishOn && now == "Off")
         {
-            if (!LooksLink.SetFisheye(LooksLink.FisheyeOn, from)) return;
+            if (LooksLink.CanHold)
+            {
+                if (!LooksLink.Hold(FisheyeHolder, "Fisheye", LooksLink.FisheyeOn)) return;
+                s_fishHeld = true;
+            }
+            else
+            {
+                if (!LooksLink.SetFisheye(LooksLink.FisheyeOn, from)) return;
+                s_fishHeld = false;
+            }
+            s_fishOn = true;
             s_fishPrevWide = Settings.WideLens;
             if (!Settings.WideLens) ToggleExtra(nameof(CamSettings.WideLens), from + ", Fisheye");
             else if (Current == Cam.Off) Pick(Cam.Free, from + ", Fisheye");
             Counters.Add("fisheye.on");
             return;
         }
-        LooksLink.SetFisheye("Off", from);
+        if (s_fishHeld) { LooksLink.Release(FisheyeHolder); s_fishHeld = false; }
+        else LooksLink.SetFisheye("Off", from);
+        s_fishOn = false;
         if (!s_fishPrevWide && Settings.WideLens) ToggleExtra(nameof(CamSettings.WideLens), from + ", Fisheye off");
         Counters.Add("fisheye.off");
     }
@@ -242,6 +269,14 @@ public static class Driver
     static void EndLook(string why)
     {
         s_lookOn = false;
+        if (s_lookHeld)
+        {
+            s_lookHeld = false;
+            LooksLink.Release(DioramaHolder);
+            Counters.Add("look.off");
+            Log.Line($"Diorama look off ({why}; transient hold released)");
+            return;
+        }
         LooksLink.Set(s_lookPrevTs, "Diorama look off: " + why);
         Counters.Add("look.off");
         Log.Line($"Diorama look off ({why}; tilt-shift back to {s_lookPrevTs})");
@@ -323,6 +358,8 @@ public static class Driver
         Notice(Strings.TF("msg.low.saved", deg.ToString("0", System.Globalization.CultureInfo.InvariantCulture)));
     }
 
+    public static void NoticePublic(string text) => Notice(text);
+
     static void Notice(string text)
     {
         if (!Settings.Popups) return;
@@ -338,17 +375,25 @@ public static class Driver
 
     #region Keys (InputBindings.Resolve postfix)
 
-    /// <summary>Shift + K opens / hides the window (the plugin's menu key), Shift + J saves the Low angle (the plugin's capture key). Plain K and J
-    /// stay Meitou's Put down and Rescue (GameHotkeys prefix); Ctrl / Alt never ours; nothing while a text box has the keyboard.</summary>
+    /// <summary>0.10.0: Shift+K / Shift+J moved to Meitou's rebindable AddKeyAction; Resolve only reads the mouse wheel for extra zoom-out.</summary>
     public static void OnResolve(TickInput input)
     {
         if (PzaUi.Typing) return;
         if (input.Wheel != 0f) s_wheel += input.Wheel;
-        bool shift = input.IsDown(Key.LeftShift) || input.IsDown(Key.RightShift);
-        bool ctrlAlt = input.IsDown(Key.LeftControl) || input.IsDown(Key.RightControl) || input.IsDown(Key.LeftAlt) || input.IsDown(Key.RightAlt);
-        if (!shift || ctrlAlt) return;
-        if (input.WasPressed(Key.K)) { Counters.Add("key.shift_k"); Queue(OnShiftK, "Shift+K"); }
-        if (input.WasPressed(Key.J)) { Counters.Add("key.shift_j"); Queue(() => CaptureLow("Shift+J"), "Shift+J"); }
+    }
+
+    /// <summary>0.10.0: steps to the next visible camera (rebindable key action).</summary>
+    public static void CycleCamera(string from)
+    {
+        var all = Enum.GetValues<Cam>();
+        int idx = (int)Current;
+        for (int step = 1; step <= all.Length; step++)
+        {
+            var next = all[(idx + step) % all.Length];
+            if (!Settings.Isometric && CamCore.Hideable(next)) continue;
+            Pick(next, from);
+            return;
+        }
     }
 
     /// <summary>0.8.6: behind-the-PC pitch (degrees) used when Shift+K exits Bird's Eye View straight back to the normal camera.</summary>
@@ -396,6 +441,19 @@ public static class Driver
     {
         float w = s_wheel;
         s_wheel = 0f;
+        if (s_far)
+        {
+            if (isFree || Access.WasdViewOn()) { EndFar(isFree ? "Meitou's free camera" : "PZA's WASD Control has a view on", now: true); return; }
+            if (!float.IsFinite(s_farBase)) s_farBase = strat.Distance;
+            if (w != 0f && !Shots.Active)
+            {
+                if (FarCore.Wheel(s_farDist, w) is { } d) { s_farDist = d; Counters.Add("far.wheel"); }
+                else { s_farBase = FarCore.RigMax; s_extraZoom = 1f; s_farDist = FarCore.RigMax; EndFar("wheeled back in"); }
+            }
+            HoldFarRig(strat);
+            return;
+        }
+        if (float.IsFinite(s_farBase)) { HoldFarRig(strat); s_farBase = float.NaN; return; }
         if (isFree || Shots.Active || Access.WasdViewOn()) { s_extraZoom = 1f; return; }
         if (strat.Distance >= ExtraZoomAt && w < 0f)
         {
@@ -413,6 +471,63 @@ public static class Driver
         {
             s_extraZoom = 1f;
         }
+    }
+
+    // 0.12.0: Far zoom (FarCore): on / off, the ease, where the wheel is and what is shown of it, and the rig's own zoom from before the press
+    static bool s_far;
+    static float s_farT, s_farDist, s_farShown, s_farBase = float.NaN;
+    public static bool FarOn => s_far;
+
+    /// <summary>The rig keeps the zoom it had before the press (the wheel and the zoom keys belong to the far zoom meanwhile).</summary>
+    static void HoldFarRig(StrategyCamera strat)
+    {
+        if (MathF.Abs(strat.Distance - s_farBase) > 0.5f) Access.PlaceStrategy(strat, strat.PivotXz, strat.Yaw, strat.Pitch, s_farBase);
+    }
+
+    /// <summary>All the way out, or back to the zoom before.</summary>
+    public static void ToggleFar(string from)
+    {
+        if (s_far) { EndFar(from); Notice(Strings.T("msg.far.off")); return; }
+        if (!PzaUi.InGame || Host is not { } host || Access.ViewOf(host) is not { } view) return;
+        if (view.Camera.IsFree || Access.WasdViewOn())
+        {
+            Counters.Add("far.refused");
+            Log.Line($"far zoom: not now ({(view.Camera.IsFree ? "Meitou's free camera flies" : "PZA's WASD Control has a view on")}) ({from})");
+            Notice(Strings.T("msg.far.busy"));
+            return;
+        }
+        if (Current is Cam.BirdsEye or Cam.Filmer or Cam.Cinematic) Pick(Cam.Off, "far zoom");   // both move by themselves
+        s_far = true;
+        s_farBase = float.NaN;   // taken from the rig at its next step
+        s_farDist = s_farShown = FarCore.Target(Settings.FarZoomMetres);
+        Counters.Add("far.on");
+        Log.Line($"far zoom: out to {s_farDist / FarCore.Metre:0} m ({from})");
+        Notice(Strings.T("msg.far.on"));
+    }
+
+    static void EndFar(string why, bool now = false)
+    {
+        if (now) s_farT = 0;
+        if (!s_far) return;
+        s_far = false;
+        if (now) s_farBase = float.NaN;
+        Counters.Add("far.off");
+        Log.Line($"far zoom: back ({why}; was {s_farShown / FarCore.Metre:0} m)");
+    }
+
+    /// <summary>One frame of the ease; then the drawn camera's distance and tilt. Public for the offline check.</summary>
+    public static void StepFar(float dt)
+    {
+        float was = s_farT;
+        s_farT = FarCore.Step(s_farT, s_far, dt);
+        s_farShown = FarCore.Follow(s_farShown, s_farDist, dt);
+        if (was < 1 && s_farT >= 1) { Counters.Add("far.reached"); Log.Line($"far zoom: reached {s_farShown / FarCore.Metre:0} m"); }
+    }
+    static void ApplyFar(WorldCamera cam)
+    {
+        if (s_farT <= 0) return;
+        (cam.Distance, cam.Pitch) = FarCore.Shape(cam.Distance, cam.Pitch, s_farShown, s_farT);
+        Counters.Add("far.drawn");
     }
 
     /// <summary>The game's hotkey handler must not also run Put down (K) or Rescue (J) for our Shift chords.</summary>
@@ -434,7 +549,7 @@ public static class Driver
     /// with a player. A new world also drops the Low-angle undo, which belonged to the old one.</summary>
     public static void AtLoad(object session, bool ready)
     {
-        if (!ReferenceEquals(session, s_startedFor)) { s_startedFor = session; s_started = false; s_lowUndo = null; }
+        if (!ReferenceEquals(session, s_startedFor)) { s_startedFor = session; s_started = false; s_lowUndo = null; EndFar("another world", now: true); }
         if (s_started || !ready) return;
         s_started = true;
         if (Settings.StartOn && Current == Cam.Off) Pick(Cam.Diorama, "Camera on at load");
@@ -448,7 +563,7 @@ public static class Driver
         if (Host is not { } host || Access.Camera(host) is not { } cam) return;
         if (!float.IsNaN(s_ourFov) && cam.FieldOfView == s_ourFov)
             ctx.FieldOfViewOverride = s_ourFov;
-        if (Shots.Active && cam.FocusDistance is not null && cam.Aperture is not null)
+        if ((Shots.Active || BattleCam.Active) && cam.FocusDistance is not null && cam.Aperture is not null)
         {
             ctx.CinematicView = true;
             ctx.FocusDistance = cam.FocusDistance;
@@ -463,6 +578,8 @@ public static class Driver
         {
             bool shot = Shots.Active;
             if (shot) Shots.Stop("Photo Mode starts from the shot's view");
+            BattleCam.Stop("Photo Mode");
+            CinemaGrade.Clear("Photo Mode");
             s_ourFov = float.NaN;
             s_ourRoll = 0;
             Counters.Add(shot ? "photo.from_shot" : "photo.enter");
@@ -488,6 +605,7 @@ public static class Driver
         SetPaused(view.Simulation.IsPaused);
         NpcRange = Access.NpcRange(host);
         string? why = Current == Cam.Off ? null : Why(cam, view, applied);
+        StepFar(dt);
         SetStandDown(why);
         if (Current == Cam.Off || why is not null)
         {
@@ -495,16 +613,21 @@ public static class Driver
             // and clears our roll: without this, a telephoto camera (e.g. PixelIsometric 15 deg) left its lens on the camera
             // during WASD's settle frame, poisoning WASD's saved game lens and our BaseFov on return.
             HandBack(cam, quiet: Shots.Active);
-            if (Current == Cam.Off && s_extraZoom > 1.0001f && Why(cam, view, applied) is null)
+            if (Current == Cam.Off && (s_extraZoom > 1.0001f || s_farT > 0) && Why(cam, view, applied) is null)
+            {
                 cam.Distance *= s_extraZoom;
+                ApplyFar(cam);
+            }
             s_pitch = float.NaN;
             s_kv = KeepView.State.Home;
             (s_kvShownExtra, s_kvShownZoom) = (0, 1);
             Publish(cam, cam.Target, Current == Cam.Off ? "Off" : "stood down");
             s_bird.Ready = false;   // 0.7.0: after a stand-down Bird's Eye starts again from the camera as it is
             BirdYaw = float.NaN;
+            s_film.Ready = false;
         }
         else if (Effective == Cam.BirdsEye) DrawBird(cam, shown, dt);
+        else if (Effective == Cam.Filmer) DrawFilmer(cam, shown, dt);
         else
         {
             if (Current == Cam.Cinematic) Cinematic(dt);
@@ -513,10 +636,18 @@ public static class Driver
         // 0.5.0: a called shot draws over the player's camera (also while it is Off, or stood down for WASD Control's view: the shot was
         // asked for, and it eases back onto whatever that camera draws). Never on the title screen or in Meitou's free camera.
         CamExit.Pad();   // 0.8.3: a controller leaves a shot (also forgets what it held once the shot is over)
-        if (!Shots.Active) return;
-        if (!PzaUi.InGame) Shots.Stop("the title screen");
-        else if (view.Camera.IsFree) Shots.Stop("Meitou's free camera");
-        else Shots.Apply(cam, view.Session, dt, applied, shown.Characters, shown.Projectiles, view.Camera.GroundAt, Sight(view), Paused);
+        if (Shots.Active)
+        {
+            if (!PzaUi.InGame) Shots.Stop("the title screen");
+            else if (view.Camera.IsFree) Shots.Stop("Meitou's free camera");
+            else Shots.Apply(cam, view.Session, dt, applied, shown.Characters, shown.Projectiles, view.Camera.GroundAt, Sight(view), Paused);
+        }
+        else if (Settings.BattleCam)
+        {
+            if (!PzaUi.InGame || view.Camera.IsFree) BattleCam.Stop(!PzaUi.InGame ? "the title screen" : "Meitou's free camera");
+            else BattleCam.Apply(cam, dt, applied, shown.Characters, view.Camera.GroundAt, Sight(view), Paused);
+        }
+        CinemaGrade.Update(dt, PzaUi.InGame, Paused, shown.Projectiles);
     }
 
     /// <summary>The pause, with a line when it starts or ends while something of ours moves on its own (Cinematic, Turntable, a shot).</summary>
@@ -524,7 +655,7 @@ public static class Driver
     {
         if (paused == Paused) return;
         Paused = paused;
-        if (Effective is Cam.Turntable or Cam.BirdsEye || Current == Cam.Cinematic || Shots.Active)
+        if (Effective is Cam.Turntable or Cam.BirdsEye or Cam.Filmer || Current == Cam.Cinematic || Shots.Active)
         {
             Counters.Add(paused ? "pause.hold" : "pause.resume");
             Log.Line(paused ? "game paused: Cinematic, Turntable and the shots' timers hold" : "game resumed: Cinematic, Turntable and the shots' timers go on");
@@ -621,6 +752,7 @@ public static class Driver
         cam.Target = target;
         cam.Pitch = pitch;
         cam.Distance = (float)(distance * zoomK);
+        ApplyFar(cam);
         cam.FieldOfView = fov;
         s_ourFov = fov;
         s_ourRoll = Settings.Dutch ? (float)Math.Clamp(Settings.DutchDeg, -45, 45) * CamCore.Deg : 0;
@@ -716,6 +848,78 @@ public static class Driver
         CameraFocus.Camera = camera;
         CameraFocus.Frame++;
     }
+
+    #region Filmer (0.13.0)
+
+    static FilmerState s_film;
+    static readonly Random s_filmRng = new();
+    static Vector3 s_filmAt, s_filmVelocity;
+    static CharacterId s_filmId;
+    static long s_filmTick;
+
+    /// <summary>Mods that say what their riders do (CameraApi.Rider), by caller.</summary>
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Func<CharacterId, float[]?>> Riders = new();
+
+    /// <summary>The rider as their mod draws them this frame, or null: on foot.</summary>
+    static FilmSubject? Rider(CharacterId id)
+    {
+        foreach (var (caller, ask) in Riders)
+        {
+            try
+            {
+                if (FilmerCore.Read(ask(id)) is { } s) return s;
+            }
+            catch (Exception e) { Riders.TryRemove(caller, out _); Log.Exception("CameraApi.Rider of " + caller, e); }
+        }
+        return null;
+    }
+
+    /// <summary>Filmer, each frame (FilmerCore): along with the character the camera follows. The game's zoom sets how close.</summary>
+    static void DrawFilmer(WorldCamera cam, WorldSnapshot shown, float dt)
+    {
+        if (float.IsNaN(s_ourFov) || cam.FieldOfView != s_ourFov) s_gameFov = cam.FieldOfView;
+        var me = shown.Characters.FirstOrDefault(x => x.Id == s_charId);
+        var id = me?.Id ?? CharacterId.None;
+        // the game's own time: a paused game that is stepped tick by tick (frame-by-frame filming) moves the filmer with it
+        long tick = shown.Tick, by = tick - s_filmTick;
+        s_filmTick = tick;
+        float step = !Paused ? dt : by is > 0 and < 30 ? by / 30f : 0;
+        FilmSubject subject;
+        if (me is not null && Rider(id) is { } rider) subject = rider;
+        else
+        {   // on foot the game says where they are thirty times a second: evened out here
+            var at = me?.Position ?? cam.Target;
+            if (id != s_filmId || Vector3.Distance(at, s_filmAt) > FilmerCore.Jump) (s_filmAt, s_filmVelocity) = (at, Vector3.Zero);
+            if (step > 0)
+            {
+                var was = s_filmAt;
+                s_filmAt += (at - s_filmAt) * (1 - MathF.Exp(-12 * step));
+                s_filmVelocity += ((s_filmAt - was) / step - s_filmVelocity) * (1 - MathF.Exp(-8 * step));
+            }
+            subject = new(s_filmAt, s_filmVelocity, me?.Down == true ? FilmAct.Down : FilmAct.Ride, s_film.Landings, 0, false, false);
+        }
+        if (subject.Rides) (s_filmAt, s_filmVelocity) = (subject.At, subject.Velocity);
+        s_filmId = id;
+        float zoom = (float)Math.Clamp(BirdCore.ZoomShare(cam.Distance), .5, 3);
+        if (!s_film.Ready) { s_film = FilmerCore.Start(cam.Eye, subject, me?.Yaw ?? cam.Yaw + MathF.PI, BaseFov, Ground, s_filmRng); Log.Line($"filmer: starts ({(subject.Rides ? "a rider" : "on foot")})"); }
+        else if (FilmerCore.Step(ref s_film, subject, step, zoom, BaseFov, me?.Yaw, Ground, Settings.FilmerSpots, s_filmRng) is { } said)
+        {
+            Counters.Add("filmer." + said);
+            Log.Line(FormattableString.Invariant($"filmer: {said} ({subject.Velocity.Length() / 10:0.0} m/s, {Vector3.Distance(s_film.Eye, subject.At) / 10:0.0} m off)"));
+        }
+        var (eye, look) = FilmerCore.Drawn(s_film);
+        var (yaw, pitch, distance) = BirdCore.Pose(eye, look, CamCore.MaxPitchDeg * CamCore.Deg);
+        (cam.Target, cam.Yaw, cam.Pitch, cam.Distance) = (look, yaw, pitch, distance);
+        float fov = Settings.WideLens ? CamCore.WideFov(s_film.Fov, Settings.WideZoom) : s_film.Fov;
+        cam.FieldOfView = s_ourFov = fov;
+        s_ourRoll = Settings.Dutch ? (float)Math.Clamp(Settings.DutchDeg, -45, 45) * CamCore.Deg : 0;
+        cam.Roll = s_ourRoll;
+        BirdYaw = subject.Rides ? float.NaN : yaw;        // a rider may be steered by the way the player's own camera looks: that stays theirs
+        Counters.Add("drawn.Filmer");
+        Publish(cam, subject.At, "Filmer");
+    }
+
+    #endregion
 
     #region Bird's Eye (0.7.0)
 
@@ -867,7 +1071,7 @@ public static class Driver
     /// draw distance, as the plugin did). On the rig, so the wheel feels the end.</summary>
     public static void BandZoom(StrategyCamera strat)
     {
-        if (Current == Cam.Off) return;
+        if (Current == Cam.Off || s_far) return;
         float d = strat.Distance, want = d;
         if (Settings.ZoomMin > 0 && want < Settings.ZoomMin) want = (float)Settings.ZoomMin;
         if (Settings.ZoomMax > 0 && want > Settings.ZoomMax) want = (float)Settings.ZoomMax;
@@ -888,6 +1092,7 @@ public static class Driver
     /// wheel can't change it; without the lock the zoom is free there.</summary>
     public static void PinZoom(StrategyCamera strat)
     {
+        if (s_far) return;   // 0.12.0
         var eff = Effective;
         if (Current == Cam.Cinematic)
         {
@@ -931,7 +1136,7 @@ public static class Driver
                 return CamCore.EaseTurn(yaw, CamCore.HipYaw(hy, s.HipAngle), s.HipEase, dt);
             case Cam.Profile when charYaw is { } py && sinceUserTurn >= s.ChasePause:
                 return CamCore.EaseTurn(yaw, CamCore.ProfileYaw(py, yaw, (int)Math.Round(s.ProfileSide)), s.ProfileEase, dt);
-            case Cam.BirdsEye when float.IsFinite(BirdYaw):   // 0.7.1: the rig faces the way the bird looks (walking keys follow the picture)
+            case Cam.BirdsEye or Cam.Filmer when float.IsFinite(BirdYaw):   // 0.7.1: the rig faces the way the bird looks (walking keys follow the picture)
                 return CamCore.EaseTurn(yaw, BirdYaw, 0, dt);
         }
         return 0;

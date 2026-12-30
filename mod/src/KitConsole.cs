@@ -10,7 +10,7 @@ namespace PZA.Camera.Meitou;
 public static class KitConsole
 {
     public const string Key = "kit";
-    public const string Usage = "kit [help | status]";
+    public const string Usage = "kit [help | status | camera <name>]";
     public static string Version = "?";
 
     /// <summary>Adds the command; returns the line for the log. Never throws.</summary>
@@ -21,7 +21,7 @@ public static class KitConsole
             var add = context.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance)
                 .FirstOrDefault(m => m.Name == "AddConsoleCommand" && m.GetParameters().Length == 4);
             if (add is null) return "console: this Meitou has no mod console commands (0.25.0+): no 'kit' command";
-            add.Invoke(context, [Key, Usage, "PZA's Director's Kit: help, status (anyone; no admin commands).", MakeRunner(add.GetParameters()[3].ParameterType)]);
+            add.Invoke(context, [Key, Usage, "PZA's Director's Kit: help, status, camera <name> (anyone; no admin commands).", MakeRunner(add.GetParameters()[3].ParameterType)]);
             return "console: command 'kit' added (kit help)";
         }
         catch (Exception e)
@@ -45,6 +45,12 @@ public static class KitConsole
     public static string Run(IReadOnlyList<string> args)
     {
         string sub = args.Count == 0 ? "status" : args[0].ToLowerInvariant();
+        if (sub == "camera")
+        {   // kit camera filmer: that camera, also when it is on already; kit camera off
+            if (args.Count < 2 || !Enum.TryParse(args[1], true, out Cam cam) || !Enum.IsDefined(cam)) return string.Join(" ", Enum.GetNames<Cam>());
+            Driver.Queue(() => { if (Driver.Current != cam) Driver.Pick(cam, "console"); }, "console");
+            return "ok: " + Strings.CamName(cam);
+        }
         return sub == "status" ? Status() : Strings.T("con.help");
     }
 

@@ -75,6 +75,7 @@ public static class Shots
     public static bool Holding => s_mode is (int)Mode.Frame or (int)Mode.Shot or (int)Mode.Between or (int)Mode.Impact or (int)Mode.Follow;
     public static bool Active => s_mode != (int)Mode.None;
     public static string Caller => s_caller;
+    public static CharacterId Attacker => s_att;
     /// <summary>The angle on screen now ("OverShoulder", ...; "" = none).</summary>
     public static string Playing => s_playing;
 

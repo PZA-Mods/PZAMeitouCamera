@@ -23,11 +23,8 @@ public static class Access
     public static MethodInfo ApplyCamera = null!;
     /// <summary>StrategyCamera.Update(float, ActionState) (public): the strategy camera's tick, before the rig's leash and the state it keeps.</summary>
     public static MethodInfo StrategyUpdate = null!;
-    /// <summary>InputBindings.Resolve(TickInput) (public): the control tick's keys.</summary>
+    /// <summary>InputBindings.Resolve(TickInput) (public): the control tick's keys (mouse-wheel extra zoom, shot exit).</summary>
     public static MethodInfo Resolve = null!;
-    /// <summary>Meitou.Game.Ui.GameHotkeys.Key(Key, bool shift) (internal): K there is Put down and J Rescue, with or without Shift; the prefix
-    /// skips it for Shift+K and Shift+J only.</summary>
-    public static MethodInfo HotkeyKey = null!;
 
     /// GameHost.Session: a WorldSession field to Meitou 0.27.1-nightly.20261211.2, a ClientSession field after (PzaSession); null on a replica.
     public static PZA.MeitouUi.PzaSessionGetter Session = null!;
@@ -44,17 +41,14 @@ public static class Access
         GameHost = game.GetType("Meitou.Game.GameHost")!;
         CameraSync = game.GetType("Meitou.Game.Host.CameraSync");
         var player = game.GetType("Meitou.Game.PlayerInterface");
-        var hotkeys = game.GetType("Meitou.Game.Ui.GameHotkeys");
         if (GameHost is null) missing.Add("type Meitou.Game.GameHost");
         if (player is null) missing.Add("type Meitou.Game.PlayerInterface");
-        if (hotkeys is null) missing.Add("type Meitou.Game.Ui.GameHotkeys");
         if (missing.Count > 0) return missing;
 
         // Meitou 0.26.3-nightly.20261205.2 moved ApplyCamera to the CameraSync in host.CameraSync: found by shape, on either layout.
         ApplyCamera = Need(PzaHostShape.Find(GameHost!, "ApplyCamera", [typeof(CameraState)], out _), "GameHost.ApplyCamera(CameraState) (or the camera sync's)", missing);
         StrategyUpdate = Need(AccessTools.Method(typeof(StrategyCamera), "Update", [typeof(float), typeof(ActionState)]), "StrategyCamera.Update(float, ActionState)", missing);
         Resolve = Need(AccessTools.Method(typeof(InputBindings), "Resolve", [typeof(TickInput)]), "InputBindings.Resolve(TickInput)", missing);
-        HotkeyKey = Need(AccessTools.Method(hotkeys!, "Key", [typeof(Key), typeof(bool)]), "GameHotkeys.Key(Key, bool)", missing);
 
         if (PZA.MeitouUi.PzaSession.Bind(GameHost) is { } session) Session = session;
         else missing.Add("GameHost.Session (" + PZA.MeitouUi.PzaSession.Shape(GameHost) + ")");

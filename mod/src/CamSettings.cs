@@ -30,6 +30,9 @@ public sealed class CamSettings
     [Setting("Nearest zoom", Hint = "While a PZA camera is on, the camera comes no nearer than this (boom distance; 0 = no limit).", Min = 0, Max = 2000, Step = 5)]
     public double ZoomMin { get; set; }
 
+    [Setting("Far zoom height", Hint = "How far out Far zoom goes (Shift+End, or the VIEW tab's button), in metres. The wheel goes on from there, to 15 km; past about 10 km the haze hides most of the ground.", Min = 1000, Max = 15000, Step = 500)]
+    public double FarZoomMetres { get; set; } = 8000;
+
     [Setting("Farthest zoom", Hint = "While a PZA camera is on, the camera goes no farther than this (boom distance; 0 = no limit).", Min = 0, Max = 2000, Step = 5)]
     public double ZoomMax { get; set; }
 
@@ -264,6 +267,9 @@ public sealed class CamSettings
     [Setting("Bird's Eye: hold while walking", Hint = "On: while the character the camera follows walks, the bird stops circling and holds its place beside them, so the view and the W A S D directions keep still. Off: it keeps circling while you move.")]
     public bool BirdWalkHold { get; set; }
 
+    [Setting("Filmer: fixed spots", Hint = "On: while your character rides (PZA's Duneboard), Filmer now and then cuts to a spot down the hill and lets them come past. Off: it stays with them.")]
+    public bool FilmerSpots { get; set; } = true;
+
     [Setting("Kill cam shots", Hint = "When PZA's SlowMo's kill cam slows time for a kill, knockout or severed limb, your camera glides onto the target from your own zoom and eases in a little, then comes back.", VisibleWhen = nameof(SlowMoHere))]
     public bool KillCamShots { get; set; }
 
@@ -273,6 +279,32 @@ public sealed class CamSettings
 
     [Setting("Bolt cam on knockouts", Hint = "Few bolts kill at once; most knock out. On: the camera also rides a bolt that will knock its target out.", VisibleWhen = nameof(BoltCam))]
     public bool BoltCamKnockouts { get; set; }
+
+    // 0.10.0: Cinema Grade (scoped ModContext.Graphics overrides, audio modulation, Bolt Cam trail)
+    [Setting("Cinema grade on shots", Hint = "During Kill Cam, Bolt Cam and called shots, eases in widescreen letterbox bars and a soft vignette without changing your saved graphics settings.")]
+    public bool CinemaGrade { get; set; } = true;
+
+    [Setting("Cinema letterbox aspect", Hint = "Widescreen aspect ratio for shot letterbox bars (2.39 = anamorphic cinema).", Min = 1.85, Max = 2.76, Step = 0.05, VisibleWhen = nameof(CinemaGrade))]
+    public double CinemaAspect { get; set; } = 2.39;
+
+    [Setting("Cinema vignette strength", Hint = "Soft corner darkening during shots (0 = off). Never lowers your own vignette setting.", Min = 0, Max = 0.8, Step = 0.02, VisibleWhen = nameof(CinemaGrade))]
+    public double CinemaVignette { get; set; } = 0.38;
+
+    [Setting("Cinema audio on shots", Hint = "During Kill Cam, Bolt Cam and called shots, gently muffles and deepens world audio, snapping back cleanly when the shot ends.")]
+    public bool CinemaAudio { get; set; } = true;
+
+    [Setting("Bolt cam air trail", Hint = "Draws a subtle air-wake ribbon behind the crossbow bolt while Bolt Cam rides it.", VisibleWhen = nameof(BoltCam))]
+    public bool BoltTrail { get; set; } = true;
+
+    // 0.11.0: Auto-Director (Battle Cam)
+    [Setting("Auto-Director (Battle Cam)", Hint = "Hands-off live movie editor for squad fights (Shift+6): tracks the hottest duel with Toric Space two-shots, 180-degree side consistency, and heavy-hit close-ups.")]
+    public bool BattleCam { get; set; }
+
+    [Setting("Battle Cam shot length", Hint = "Seconds each Auto-Director angle holds before cutting to the next shot.", Min = 2, Max = 10, Step = 0.5, VisibleWhen = nameof(BattleCam))]
+    public double BattleCamHold { get; set; } = 3.5;
+
+    [Setting("Battle Cam range", Hint = "Maximum distance from your camera to watch duels (units; 10 per metre).", Min = 100, Max = 600, Step = 25, VisibleWhen = nameof(BattleCam))]
+    public double BattleCamRange { get; set; } = 350;
 
     // 0.6.1 (the user, 2026-11-22): the kill cam keeps the player's view and only focuses and pushes in, both on sliders
     [Setting("Kill cam push-in", Hint = "How far the kill cam eases in, as a share of your own zoom (0 = it only turns to the target; 80 = about a close-up).", Min = 0, Max = 80, Step = 5, VisibleWhen = nameof(SlowMoHere))]
